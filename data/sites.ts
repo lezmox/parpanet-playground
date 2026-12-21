@@ -112,16 +112,16 @@ export const gameCategories: GameCategory[] = [
     name: "ParpaGames",
     emoji: "🕹️",
     games: [
-      { name: "SuperBlobs!", description: "Superblobs nannapeli", url: "/parpanet/SuperBlobs.html", parpanetPick: true,  },
-      { name: "Paapat Game", description: "Based pärpätti game", url: "https://lezmox.itch.io/paapat", parpanetPick: true,  },
-      { name: "Mätäri: The Morning After", description: "Parpanetin oma 3D-peli, aamu Rekolassa", url: "/parpanet/MatariTheMorningAfter.html", parpanetPick: true, icon: "/parpanet/icons/matari.svg" },
-      { name: "Ring-Ding Dyno", description: "Mopon moottori-, pakoputki- ja äänisimulaattori 3D:nä", url: "/parpanet/RingDingDyno.html", parpanetPick: true, icon: "/parpanet/icons/ringdingdyno.svg" },
-      { name: "Flash Workshop", description: "Rakenna paukkuja fysiikkasimulla: jauha, kaada, tampaa, sulje ja testaa", url: "/parpanet/FlashWorkshop.html", parpanetPick: true, icon: "/parpanet/icons/flashworkshop.svg" },
-      { name: "Makkarasota", description: "Ruokajoukkueiden 3D-sota, tekijä Jir. Moninpeli kaverin kanssa", url: "/parpanet/Makkarasota.html", parpanetPick: true, onlineVS: true, icon: "/parpanet/icons/makkarasota.svg" },
-      { name: "Mexebox", description: "MexeGeneralin peli itch.io:ssa", url: "https://mexegeneral.itch.io/mexebox", parpanetPick: true, icon: "https://img.itch.zone/aW1nLzMxNzg0NjE2LnBuZw==/32x32%23/eQFMJY.png" },
-      { name: "Realshot", description: "Lezmoxin peli itch.io:ssa", url: "https://lezmox.itch.io/realshot", parpanetPick: true, icon: "https://img.itch.zone/aW1nLzMxOTc0MDQ2LnBuZw==/32x32%23/MEMuoK.png" },
-      { name: "Korpi", description: "Lezmoxin peli itch.io:ssa", url: "https://lezmox.itch.io/korpi", parpanetPick: true, icon: "https://img.itch.zone/aW1nLzMyMzA0Mzc5LnBuZw==/32x32%23/pGFuv%2F.png" },
-      { name: "ArmorPhysX", description: "Lezmoxin peli itch.io:ssa", url: "https://lezmox.itch.io/armorphysx", parpanetPick: true, icon: "https://img.itch.zone/aW1nLzMyNjgzNTM2LnBuZw==/32x32%23/DiveZ8.png" },
+      { name: "SuperBlobs!", description: "Superblobs nannapeli", url: "/parpanet/SuperBlobs.html", parpanetPick: true, image: "/parpanet/games/superblobs.jpg",  },
+      { name: "Paapat Game", description: "Based pärpätti game", url: "https://lezmox.itch.io/paapat", parpanetPick: true, image: "/parpanet/games/paapat.jpg",  },
+      { name: "Mätäri: The Morning After", description: "Parpanetin oma 3D-peli, aamu Rekolassa", url: "/parpanet/MatariTheMorningAfter.html", parpanetPick: true, image: "/parpanet/games/matari.jpg", icon: "/parpanet/icons/matari.svg" },
+      { name: "Ring-Ding Dyno", description: "Mopon moottori-, pakoputki- ja äänisimulaattori 3D:nä", url: "/parpanet/RingDingDyno.html", parpanetPick: true, image: "/parpanet/games/ringdingdyno.jpg", icon: "/parpanet/icons/ringdingdyno.svg" },
+      { name: "Flash Workshop", description: "Rakenna paukkuja fysiikkasimulla: jauha, kaada, tampaa, sulje ja testaa", url: "/parpanet/FlashWorkshop.html", parpanetPick: true, image: "/parpanet/games/flashworkshop.jpg", icon: "/parpanet/icons/flashworkshop.svg" },
+      { name: "Makkarasota", description: "Ruokajoukkueiden 3D-sota, tekijä Jir. Moninpeli kaverin kanssa", url: "/parpanet/Makkarasota.html", parpanetPick: true, image: "/parpanet/games/makkarasota.jpg", onlineVS: true, icon: "/parpanet/icons/makkarasota.svg" },
+      { name: "Mexebox", description: "MexeGeneralin peli itch.io:ssa", url: "https://mexegeneral.itch.io/mexebox", parpanetPick: true, image: "/parpanet/games/mexebox.jpg", icon: "https://img.itch.zone/aW1nLzMxNzg0NjE2LnBuZw==/32x32%23/eQFMJY.png" },
+      { name: "Realshot", description: "Lezmoxin peli itch.io:ssa", url: "https://lezmox.itch.io/realshot", parpanetPick: true, image: "/parpanet/games/realshot.jpg", icon: "https://img.itch.zone/aW1nLzMxOTc0MDQ2LnBuZw==/32x32%23/MEMuoK.png" },
+      { name: "Korpi", description: "Lezmoxin peli itch.io:ssa", url: "https://lezmox.itch.io/korpi", parpanetPick: true, image: "/parpanet/games/korpi.jpg", icon: "https://img.itch.zone/aW1nLzMyMzA0Mzc5LnBuZw==/32x32%23/pGFuv%2F.png" },
+      { name: "ArmorPhysX", description: "Lezmoxin peli itch.io:ssa", url: "https://lezmox.itch.io/armorphysx", parpanetPick: true, image: "/parpanet/games/armorphysx.jpg", icon: "https://img.itch.zone/aW1nLzMyNjgzNTM2LnBuZw==/32x32%23/DiveZ8.png" },
     ],
   },
   {
@@ -294,3 +294,6 @@ export const siteCategories: SiteCategory[] = [
     ]
   },
 ];
+
+// Shown with cover pictures on /parpagames/ and at the top of Parpanet, with a 640x360 image as the cover
+export const parpaGames = gameCategories.find((c) => c.name === "ParpaGames")!.games;

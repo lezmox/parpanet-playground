@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useRef } from "react";
-import { featured, gameCategories, siteCategories, type Site } from "@/data/sites";
+import { featured, gameCategories, parpaGames, siteCategories, type Site } from "@/data/sites";
 import { news } from "@/data/news";
 import { consoleTools, type ConsoleTool } from "@/data/consoleTools";
+import ParpaGameCard from "@/components/ParpaGameCard";
 import RevontuletWidget from "@/components/RevontuletWidget";
 import TrainDepartures from "@/components/TrainDepartures";
 import { Check, Copy, Search, Sun, Cloud, CloudSun, CloudRain, CloudSnow, CloudDrizzle, CloudLightning, CloudFog, X } from "lucide-react";
@@ -604,6 +605,21 @@ export default function Home() {
     </div>
   </div>
   </div>
+
+  {/* ParpaGames */}
+  <section className="max-w-7xl mx-auto mb-10">
+    <div className="flex items-baseline justify-between gap-4 mb-4">
+      <h2 className="text-xl sm:text-2xl font-bold text-white">ParpaGames 🕹️</h2>
+      <a href="/parpagames/" className="text-sm text-blue-400 hover:text-blue-300 whitespace-nowrap">Kaikki {parpaGames.length} peliä →</a>
+    </div>
+    <ul className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      {parpaGames.slice(0, 5).map((game, i) => (
+        <li key={game.url} className={i === 4 ? "hidden lg:block" : ""}>
+          <ParpaGameCard game={game} small />
+        </li>
+      ))}
+    </ul>
+  </section>
 
   {/* Favorites */}
   <div className="max-w-7xl mx-auto mb-8">

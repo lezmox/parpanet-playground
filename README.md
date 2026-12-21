@@ -41,6 +41,7 @@ Tagit: `parpanetPick`, `popular`, `coop`, `localVS`, `onlineVS`. Muista pilkku r
 1. Mene kansioon `public/parpanet/` ja valitse **Add file → Upload files**.
 2. Lataa esimerkiksi `OmaPeli.html`. Se aukeaa osoitteessa `https://parpanet.vercel.app/parpanet/OmaPeli.html`.
 3. Lisää peli listaan tiedostossa `data/sites.ts` osoitteella `/parpanet/OmaPeli.html`.
+4. Jos peli on ParpaGames-listalla, sille voi lisätä kansikuvan: lataa 640x360-kuva kansioon `public/parpanet/games/` ja lisää riville `image: "/parpanet/games/omapeli.jpg"`.
 
 ### Tee uusi sivu
 

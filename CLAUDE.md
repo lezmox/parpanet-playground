@@ -27,10 +27,11 @@ There are no tests and no environment variables. On Windows, `test-site.cmd` run
 
 ## Architecture
 
-- **Everything is under `/parpanet/`.** `app/parpanet/` has the pages and shares one layout with the navbar. `/` redirects there (`next.config.ts`).
+- **Everything except `/parpagames/` is under `/parpanet/`.** `app/parpanet/` has the pages and shares one layout with the navbar. `/` redirects there (`next.config.ts`).
 - **Content is in `data/`.** `sites.ts` (all links, games and featured picks), `news.ts` and `consoleTools.ts` are typed arrays with instructions at the top of each file.
 - **`app/parpanet/page.tsx`** is the whole home page. A new tag needs a field in `Site` (`data/sites.ts`) and an entry in `TAGS` here, which drives both the card labels and the search filters. Favorites are stored by URL in localStorage.
 - **Live data:** trains and auroras go through `app/parpanet/api/`, which calls Digitraffic and NOAA from the server. Weather comes straight from Open-Meteo in the browser.
+- **ParpaGames** (`/parpagames/`, and the row at the top of the home page) shows the "ParpaGames" category of `data/sites.ts`. Games there can have a cover: a 640x360 `image` in `public/parpanet/games/`.
 - **HTML games** are standalone files in `public/parpanet/`, linked from `data/sites.ts` as `/parpanet/Name.html`.
 - **There is no database.** ParpaSpots, the map, exists only on parpa.tech, and `/parpanet/map/` redirects there.
 

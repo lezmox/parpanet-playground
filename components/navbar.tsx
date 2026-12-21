@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 
 const navLinks = [
     { name: "Koti", href: "/parpanet/", notNewTab: true },
+    { name: "ParpaGames", href: "/parpagames/", notNewTab: true, customstyle: "font-semibold text-yellow-300 hover:text-yellow-200" },
     { name: "ParpaSpots", href: "https://www.parpa.tech/parpanet/map/" },
     { name: "Junat", href: "/parpanet/junat/", notNewTab: true },
     { name: "Bussit", href: "/parpanet/bussit/", notNewTab: true },
