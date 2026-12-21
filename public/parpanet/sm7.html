@@ -159,7 +159,7 @@
 <main>
   <header>
     <h1>Sm7-vuorot</h1>
-    <p class="lede">Valitse asema, niin näet siellä seuraavaksi pysähtyvät junat, jotka ajetaan Sm7-kalustolla.</p>
+    <p class="lede">Valitse asema, niin näet sieltä seuraavaksi lähtevät junat, jotka ajetaan Sm7-kalustolla.</p>
   </header>
 
   <form id="form" autocomplete="off">
@@ -317,7 +317,7 @@
   function haeVuorot(asema) {
     return getJson("/live-trains/station/" + asema.stationShortCode, {
       arrived_trains: 0,
-      arriving_trains: 50,
+      arriving_trains: 0,
       departed_trains: 0,
       departing_trains: 50,
       include_nonstopping: false,
@@ -331,6 +331,7 @@
         var reitti = (nimet[lahto] || lahto) + " → " + (nimet[paate] || paate);
         rs.forEach(function (r) {
           if (r.stationShortCode !== asema.stationShortCode) return;
+          if (r.type !== "DEPARTURE") return;
           if (!r.trainStopping || r.commercialStop !== true) return;
           var aika = new Date(r.liveEstimateTime || r.actualTime || r.scheduledTime);
           rivit.push({
@@ -361,12 +362,12 @@
   function piirra(rivit) {
     el.board.textContent = "";
     if (!rivit.length) {
-      showState("Ei Sm7-vuoroja löytynyt tälle asemalle lähitunneille.");
+      showState("Ei Sm7-lähtöjä löytynyt tältä asemalta lähitunneille.");
       return;
     }
     var table = document.createElement("table");
     var thead = document.createElement("thead"), hr = document.createElement("tr");
-    ["Aika", "Juna", "Reitti", "Raide", "Tila"].forEach(function (t) {
+    ["Lähtö", "Juna", "Reitti", "Raide", "Tila"].forEach(function (t) {
       var th = document.createElement("th");
       th.scope = "col";
       th.textContent = t;
@@ -384,8 +385,7 @@
       aikaEl.textContent = fmtTime.format(r.aika);
       var paiva = document.createElement("span");
       paiva.className = "day";
-      paiva.textContent = (fmtYmd.format(r.aika) === tanaan ? "tänään" : fmtDay.format(r.aika)) +
-        (r.tyyppi === "DEPARTURE" ? " · lähtee" : " · saapuu");
+      paiva.textContent = fmtYmd.format(r.aika) === tanaan ? "tänään" : fmtDay.format(r.aika);
       var cell = document.createElement("div");
       cell.appendChild(aikaEl);
       cell.appendChild(paiva);
