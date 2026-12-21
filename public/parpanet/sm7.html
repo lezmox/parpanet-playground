@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sm7-vuorot</title>
+<meta name="description" content="Hae valitun aseman Sm7-kalustolla ajettavat junavuorot Digitrafficin avoimesta datasta.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  /* Layout: kapea sarake, hakulomake ylhäällä, vuorotaulu kuin asemanäyttö */
+  :root {
+    --bg: #f3f5f4;
+    --surface: #ffffff;
+    --fg: #14201b;
+    --muted: #5b6b64;
+    --line: #d9e0dc;
+    --accent: #0b6b4d;
+    --accent-fg: #ffffff;
+    --warn-bg: #fff1d6;
+    --warn-fg: #7a4b00;
+    --bad-bg: #fde3e1;
+    --bad-fg: #9b1c14;
+    --ok-bg: #dff3e8;
+    --ok-fg: #0b5a40;
+    --font-display: "Space Grotesk", system-ui, sans-serif;
+    --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1613;
+      --surface: #17211c;
+      --fg: #e6efe9;
+      --muted: #93a69c;
+      --line: #263530;
+      --accent: #4fc79b;
+      --accent-fg: #07241a;
+      --warn-bg: #3a2c0d;
+      --warn-fg: #f3c978;
+      --bad-bg: #3d1a18;
+      --bad-fg: #f5a39c;
+      --ok-bg: #12352a;
+      --ok-fg: #8fe0be;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1613;
+    --surface: #17211c;
+    --fg: #e6efe9;
+    --muted: #93a69c;
+    --line: #263530;
+    --accent: #4fc79b;
+    --accent-fg: #07241a;
+    --warn-bg: #3a2c0d;
+    --warn-fg: #f3c978;
+    --bad-bg: #3d1a18;
+    --bad-fg: #f5a39c;
+    --ok-bg: #12352a;
+    --ok-fg: #8fe0be;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.5 var(--font-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 32px 48px;
+  }
+  main { max-width: 860px; margin: 0 auto; display: grid; gap: 20px; }
+  h1 {
+    margin: 0;
+    font: 700 clamp(1.8rem, 5vw, 2.4rem)/1.1 var(--font-display);
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  .lede { margin: 6px 0 0; color: var(--muted); max-width: 60ch; }
+
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  .field { flex: 1 1 220px; min-width: 0; }
+  input[type="search"] {
+    width: 100%;
+    font: inherit;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 11px 12px;
+  }
+  button {
+    font: 600 15px var(--font-body);
+    color: var(--accent-fg);
+    background: var(--accent);
+    border: 0;
+    border-radius: 6px;
+    padding: 11px 18px;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  input:focus-visible, button:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .meta {
+    display: flex; flex-wrap: wrap; gap: 4px 16px;
+    justify-content: space-between;
+    color: var(--muted); font-size: 13px;
+  }
+  .meta strong { color: var(--fg); font-family: var(--font-display); font-size: 1.15rem; font-weight: 700; }
+
+  .board {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow-x: auto;
+  }
+  table { width: 100%; border-collapse: collapse; min-width: 560px; font-variant-numeric: tabular-nums; }
+  th {
+    text-align: left; font-size: 12px; font-weight: 600; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--muted);
+    padding: 10px 14px; border-bottom: 1px solid var(--line);
+  }
+  td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  .time { font: 700 1.05rem var(--font-display); white-space: nowrap; }
+  .day { display: block; font: 400 12px var(--font-body); color: var(--muted); }
+  .train {
+    display: inline-block; min-width: 2.4em; text-align: center;
+    font: 700 0.95rem var(--font-display);
+    background: var(--accent); color: var(--accent-fg);
+    border-radius: 4px; padding: 2px 8px;
+  }
+  .dir { color: var(--muted); font-size: 13px; }
+  .track { font: 700 1.05rem var(--font-display); text-align: center; }
+  .pill {
+    display: inline-block; font-size: 12px; font-weight: 600;
+    border-radius: 999px; padding: 2px 9px; white-space: nowrap;
+  }
+  .pill.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .pill.late { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill.cancelled { background: var(--bad-bg); color: var(--bad-fg); }
+
+  .state { padding: 28px 16px; text-align: center; color: var(--muted); }
+  .state.error { color: var(--bad-fg); }
+  .notes { color: var(--muted); font-size: 13px; max-width: 70ch; }
+  .notes a { color: var(--accent); }
+  @media (prefers-reduced-motion: no-preference) {
+    button { transition: filter 0.15s; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Sm7-vuorot</h1>
+    <p class="lede">Valitse asema, niin näet siellä seuraavaksi pysähtyvät junat, jotka ajetaan Sm7-kalustolla.</p>
+  </header>
+
+  <form id="form" autocomplete="off">
+    <div class="field">
+      <label for="asema" hidden>Asema</label>
+      <input id="asema" type="search" list="asemat" placeholder="Asema, esim. Tampere tai HKI" aria-label="Asema">
+      <datalist id="asemat"></datalist>
+    </div>
+    <button type="submit">Hae vuorot</button>
+  </form>
+
+  <div class="meta" id="meta" hidden>
+    <strong id="asemaNimi"></strong>
+    <span id="paivitetty"></span>
+  </div>
+
+  <div class="board" id="board" aria-live="polite">
+    <div class="state" id="state">Ladataan asemia…</div>
+  </div>
+
+  <p class="notes">
+    Tiedot tulevat Fintrafficin <a href="https://www.digitraffic.fi/rautatieliikenne/" rel="noopener">Digitraffic-rajapinnasta</a>
+    (CC 4.0 BY). Kokoonpanotieto on usein vasta lähellä lähtöä, joten kauempana olevista vuoroista Sm7-tieto voi puuttua.
+    Sivu päivittyy minuutin välein.
+  </p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var BASE = "https://rata.digitraffic.fi/api/v1";
+  var KALUSTO = "SM7";
+  var TZ = "Europe/Helsinki";
+  var REFRESH_MS = 60000;
+
+  var asemat = [];          // matkustaja-asemat
+  var nimet = {};           // koodi -> nimi
+  var kokoonpanot = {};     // pvm -> Set("departureDate|trainNumber")
+  var nykyinen = null;      // {code, name}
+  var ajastin = null;
+
+  var el = {
+    form: document.getElementById("form"),
+    input: document.getElementById("asema"),
+    list: document.getElementById("asemat"),
+    board: document.getElementById("board"),
+    meta: document.getElementById("meta"),
+    nimi: document.getElementById("asemaNimi"),
+    paivitetty: document.getElementById("paivitetty")
+  };
+
+  var fmtTime = new Intl.DateTimeFormat("fi-FI", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+  var fmtDay = new Intl.DateTimeFormat("fi-FI", { timeZone: TZ, weekday: "short", day: "numeric", month: "numeric" });
+  var fmtYmd = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+
+  function getJson(path, params) {
+    var url = BASE + path;
+    if (params) {
+      var q = Object.keys(params).map(function (k) {
+        return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]);
+      }).join("&");
+      url += "?" + q;
+    }
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error("Digitraffic vastasi " + r.status);
+      return r.json();
+    });
+  }
+
+  function showState(text, isError) {
+    el.board.textContent = "";
+    var d = document.createElement("div");
+    d.className = "state" + (isError ? " error" : "");
+    d.textContent = text;
+    el.board.appendChild(d);
+  }
+
+  /* ---------- asemat ---------- */
+
+  function lataaAsemat() {
+    return getJson("/metadata/stations").then(function (all) {
+      all.forEach(function (a) {
+        nimet[a.stationShortCode] = a.stationName.replace(/ asema$/, "");
+      });
+      asemat = all.filter(function (a) { return a.passengerTraffic; });
+      asemat.sort(function (a, b) { return a.stationName.localeCompare(b.stationName, "fi"); });
+      var frag = document.createDocumentFragment();
+      asemat.forEach(function (a) {
+        var o = document.createElement("option");
+        o.value = a.stationName.replace(/ asema$/, "");
+        o.label = a.stationShortCode;
+        frag.appendChild(o);
+      });
+      el.list.appendChild(frag);
+    });
+  }
+
+  function etsiAsema(teksti) {
+    var t = teksti.trim().toLowerCase();
+    if (!t) return null;
+    var i, a;
+    for (i = 0; i < asemat.length; i++) {
+      a = asemat[i];
+      if (a.stationShortCode.toLowerCase() === t) return a;
+    }
+    var osumat = asemat.filter(function (x) { return x.stationName.toLowerCase().indexOf(t) !== -1; });
+    if (!osumat.length) return null;
+    osumat.sort(function (x, y) {
+      var ex = x.stationName.toLowerCase().replace(/ asema$/, "") === t ? 0 : 1;
+      var ey = y.stationName.toLowerCase().replace(/ asema$/, "") === t ? 0 : 1;
+      return ex - ey || x.stationName.length - y.stationName.length;
+    });
+    return osumat[0];
+  }
+
+  /* ---------- Sm7-kokoonpanot ---------- */
+
+  function onSm7(k) {
+    var osiot = k.journeySections || [];
+    for (var i = 0; i < osiot.length; i++) {
+      var lok = osiot[i].locomotives || [], vau = osiot[i].wagons || [], j;
+      for (j = 0; j < lok.length; j++) {
+        if (String(lok[j].locomotiveType || "").toUpperCase().indexOf(KALUSTO) !== -1) return true;
+      }
+      for (j = 0; j < vau.length; j++) {
+        if (String(vau[j].wagonType || "").toUpperCase().indexOf(KALUSTO) !== -1) return true;
+      }
+    }
+    return false;
+  }
+
+  function paivaMuodossa(offset) {
+    return fmtYmd.format(new Date(Date.now() + offset * 86400000));
+  }
+
+  function lataaKokoonpanot() {
+    var paivat = [paivaMuodossa(0), paivaMuodossa(1)];
+    return Promise.all(paivat.map(function (p) {
+      return getJson("/compositions/" + p).then(function (lista) {
+        var s = {};
+        lista.forEach(function (k) {
+          if (onSm7(k)) s[k.departureDate + "|" + k.trainNumber] = true;
+        });
+        return s;
+      });
+    })).then(function (osat) {
+      var yhdiste = {};
+      osat.forEach(function (s) { Object.keys(s).forEach(function (k) { yhdiste[k] = true; }); });
+      kokoonpanot = yhdiste;
+    });
+  }
+
+  /* ---------- vuorot ---------- */
+
+  function haeVuorot(asema) {
+    return getJson("/live-trains/station/" + asema.stationShortCode, {
+      arrived_trains: 0,
+      arriving_trains: 50,
+      departed_trains: 0,
+      departing_trains: 50,
+      include_nonstopping: false,
+      train_categories: "Commuter,Long-distance"
+    }).then(function (junat) {
+      var rivit = [];
+      junat.forEach(function (j) {
+        if (!kokoonpanot[j.departureDate + "|" + j.trainNumber]) return;
+        var rs = j.timeTableRows;
+        var lahto = rs[0].stationShortCode, paate = rs[rs.length - 1].stationShortCode;
+        var reitti = (nimet[lahto] || lahto) + " → " + (nimet[paate] || paate);
+        rs.forEach(function (r) {
+          if (r.stationShortCode !== asema.stationShortCode) return;
+          if (!r.trainStopping || r.commercialStop !== true) return;
+          var aika = new Date(r.liveEstimateTime || r.actualTime || r.scheduledTime);
+          rivit.push({
+            aika: aika,
+            aikataulu: new Date(r.scheduledTime),
+            tyyppi: r.type,
+            tunnus: j.commuterLineID || (j.trainType + j.trainNumber),
+            reitti: reitti,
+            raide: r.commercialTrack || "–",
+            peruttu: !!(j.cancelled || r.cancelled),
+            myohassa: r.differenceInMinutes || 0
+          });
+        });
+      });
+      rivit.sort(function (a, b) { return a.aika - b.aika; });
+      return rivit;
+    });
+  }
+
+  function solu(tr, child, cls) {
+    var td = document.createElement("td");
+    if (cls) td.className = cls;
+    if (typeof child === "string") td.textContent = child; else td.appendChild(child);
+    tr.appendChild(td);
+    return td;
+  }
+
+  function piirra(rivit) {
+    el.board.textContent = "";
+    if (!rivit.length) {
+      showState("Ei Sm7-vuoroja löytynyt tälle asemalle lähitunneille.");
+      return;
+    }
+    var table = document.createElement("table");
+    var thead = document.createElement("thead"), hr = document.createElement("tr");
+    ["Aika", "Juna", "Reitti", "Raide", "Tila"].forEach(function (t) {
+      var th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = t;
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    var tbody = document.createElement("tbody");
+    var tanaan = fmtYmd.format(new Date());
+    rivit.forEach(function (r) {
+      var tr = document.createElement("tr");
+
+      var aikaEl = document.createElement("span");
+      aikaEl.textContent = fmtTime.format(r.aika);
+      var paiva = document.createElement("span");
+      paiva.className = "day";
+      paiva.textContent = (fmtYmd.format(r.aika) === tanaan ? "tänään" : fmtDay.format(r.aika)) +
+        (r.tyyppi === "DEPARTURE" ? " · lähtee" : " · saapuu");
+      var cell = document.createElement("div");
+      cell.appendChild(aikaEl);
+      cell.appendChild(paiva);
+      solu(tr, cell, "time");
+
+      var junaEl = document.createElement("span");
+      junaEl.className = "train";
+      junaEl.textContent = r.tunnus;
+      solu(tr, junaEl);
+
+      solu(tr, r.reitti);
+      solu(tr, r.raide, "track");
+
+      var pill = document.createElement("span");
+      pill.className = "pill";
+      if (r.peruttu) { pill.classList.add("cancelled"); pill.textContent = "Peruttu"; }
+      else if (r.myohassa >= 3) { pill.classList.add("late"); pill.textContent = "+" + r.myohassa + " min"; }
+      else { pill.classList.add("ok"); pill.textContent = "Aikataulussa"; }
+      solu(tr, pill);
+
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    el.board.appendChild(table);
+  }
+
+  function paivita(ensimmainen) {
+    if (!nykyinen) return;
+    var asema = nykyinen;
+    if (ensimmainen) showState("Haetaan vuoroja…");
+    var kokoonpanoHaku = (ensimmainen || !Object.keys(kokoonpanot).length) ? lataaKokoonpanot() : Promise.resolve();
+    kokoonpanoHaku.then(function () { return haeVuorot(asema); }).then(function (rivit) {
+      if (asema !== nykyinen) return;
+      piirra(rivit);
+      el.paivitetty.textContent = "Päivitetty " + fmtTime.format(new Date());
+    }).catch(function (e) {
+      if (asema !== nykyinen) return;
+      showState("Tietojen haku epäonnistui: " + e.message + ". Yritä hetken päästä uudelleen.", true);
+    });
+  }
+
+  function valitse(asema) {
+    nykyinen = asema;
+    el.input.value = asema.stationName.replace(/ asema$/, "");
+    el.nimi.textContent = el.input.value + " (" + asema.stationShortCode + ")";
+    el.paivitetty.textContent = "";
+    el.meta.hidden = false;
+    try { history.replaceState(null, "", "#" + asema.stationShortCode); } catch (e) { /* ei haittaa */ }
+    clearInterval(ajastin);
+    ajastin = setInterval(function () { paivita(false); }, REFRESH_MS);
+    paivita(true);
+  }
+
+  el.form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if (!asemat.length) return;
+    var a = etsiAsema(el.input.value);
+    if (!a) { showState("Asemaa ”" + el.input.value.trim() + "” ei löytynyt.", true); return; }
+    valitse(a);
+  });
+
+  lataaAsemat().then(function () {
+    var koodi = decodeURIComponent((location.hash || "").slice(1));
+    var a = koodi ? etsiAsema(koodi) : null;
+    if (a) valitse(a);
+    else showState("Kirjoita aseman nimi tai lyhenne ja paina Hae vuorot.");
+  }).catch(function (e) {
+    showState("Asemien lataus epäonnistui: " + e.message, true);
+  });
+})();
+</script>
+</body>
+</html>
