@@ -51,7 +51,15 @@ export default function Junat() {
           Reaaliaikaiset lähdöt, myöhästymiset ja perumiset. Päivittyy automaattisesti.
         </p>
         <TrainDepartures defaultStation="RKL" />
-      </div>
+
+	<h3 className="text-2xl font-bold text-center mt-16 mb-6">Sm7-vuorot 🚆</h3>
+      	<iframe
+	 src="/sm7.html#TKL"
+         title="Sm7-vuorot"
+    	 loading="lazy"
+	 className="w-full h-[720px] rounded-lg border-0"
+	/>
+	</div>
 
       <div className="max-w-7xl mx-auto mt-16">
         <h3 className="text-2xl font-bold text-center mb-8">Asemanäytöt 📺</h3>
