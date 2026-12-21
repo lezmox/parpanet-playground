@@ -1,0 +1,1402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flash Workshop</title>
+<meta property="og:description" content="Rakenna paukkuja fysiikkasimulla: jauha, kaada, tampaa, sulje ja testaa">
+<meta property="og:image" content="https://www.parpa.tech/parpanet/opengraph-image.png">
+<style>
+  html,body{margin:0;height:100%;background:#0e0a08;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  canvas{display:block;touch-action:none;user-select:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+/* =========================================================
+   FLASH WORKSHOP — a fictional firecracker crafting toy
+   Grind -> Pour -> Tamp -> Seal -> Wick -> Test
+   Powder, clay and grit are simulated as thousands of grains
+   (position-based dynamics with friction, cohesion and packing).
+   ========================================================= */
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 1280, H = 720, BENCH = 640;
+let scale = 1, dpr = 1;
+function resize() {
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  scale = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = W * scale + 'px'; cv.style.height = H * scale + 'px';
+  cv.width = Math.round(W * scale * dpr); cv.height = Math.round(H * scale * dpr);
+}
+addEventListener('resize', resize); resize();
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+/* ---------------- input ---------------- */
+const mouse = { x: 640, y: 360, down: false, clicked: false, released: false };
+function setM(e) { const r = cv.getBoundingClientRect(); mouse.x = (e.clientX - r.left) / r.width * W; mouse.y = (e.clientY - r.top) / r.height * H; }
+cv.addEventListener('pointerdown', e => { audioInit(); setM(e); mouse.down = true; mouse.clicked = true; try { cv.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); });
+cv.addEventListener('pointermove', e => setM(e));
+cv.addEventListener('pointerup', e => { setM(e); mouse.down = false; mouse.released = true; });
+cv.addEventListener('pointercancel', () => { mouse.down = false; mouse.released = true; });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------------- audio ---------------- */
+let AC = null, master = null, noiseBuf = null, grindN = null, pourN = null, fuseN = null;
+function audioInit() {
+  if (AC) return;
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    const comp = AC.createDynamicsCompressor(); comp.threshold.value = -10; comp.ratio.value = 8; comp.connect(AC.destination);
+    master = AC.createGain(); master.gain.value = 0.8; master.connect(comp);
+    const len = AC.sampleRate * 2; noiseBuf = AC.createBuffer(1, len, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    grindN = loopNoise('bandpass', 900, 3); pourN = loopNoise('highpass', 3500, 0.7); fuseN = loopNoise('bandpass', 2600, 1.2);
+  } catch (e) { AC = null; }
+}
+function loopNoise(type, f, q) {
+  const s = AC.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+  const fl = AC.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+  const g = AC.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(master); s.start(); return { g, fl };
+}
+function setLoop(n, v, f) { if (!AC || !n) return; n.g.gain.setTargetAtTime(v, AC.currentTime, 0.04); if (f) n.fl.frequency.setTargetAtTime(f, AC.currentTime, 0.05); }
+function stopLoops() { setLoop(grindN, 0); setLoop(pourN, 0); setLoop(fuseN, 0); }
+function burst({ dur = 0.2, type = 'lowpass', f = 1000, f2 = null, vol = 0.5, q = 1, delay = 0 }) {
+  if (!AC) return; const t = AC.currentTime + delay;
+  const s = AC.createBufferSource(); s.buffer = noiseBuf; s.playbackRate.value = rand(0.8, 1.2);
+  const fl = AC.createBiquadFilter(); fl.type = type; fl.frequency.setValueAtTime(f, t); fl.Q.value = q;
+  if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  const g = AC.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(fl); fl.connect(g); g.connect(master); s.start(t, rand(0, 1)); s.stop(t + dur + 0.05);
+}
+function tone({ f = 80, f2 = 40, dur = 0.3, vol = 0.5, type = 'sine', delay = 0 }) {
+  if (!AC) return; const t = AC.currentTime + delay;
+  const o = AC.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(Math.max(1, f2), t + dur);
+  const g = AC.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
+}
+const sfx = {
+  click() { tone({ f: 900, f2: 600, dur: 0.05, vol: 0.15, type: 'square' }); },
+  crack(k = 1) { burst({ dur: 0.07, type: 'bandpass', f: rand(1500, 2600), q: 2, vol: 0.5 * k }); tone({ f: 300, f2: 120, dur: 0.06, vol: 0.2 * k, type: 'triangle' }); },
+  thunk(v) { const k = clamp(v / 1800, 0.15, 1); tone({ f: 150, f2: 45, dur: 0.18, vol: 0.7 * k }); burst({ dur: 0.08, type: 'lowpass', f: 900, vol: 0.35 * k }); },
+  squish() { burst({ dur: 0.14, type: 'lowpass', f: 450, vol: 0.4 }); },
+  scrape() { burst({ dur: 0.05, type: 'bandpass', f: rand(2500, 4000), q: 3, vol: 0.14 }); },
+  snap() { tone({ f: 500, f2: 900, dur: 0.08, vol: 0.2, type: 'triangle' }); },
+  rustle() { burst({ dur: 0.18, type: 'highpass', f: 2500, vol: 0.18 }); },
+  flick() { burst({ dur: 0.04, type: 'highpass', f: 3000, vol: 0.4 }); },
+  bang(p) {
+    burst({ dur: 0.04, type: 'highpass', f: 1500, vol: 1 });
+    burst({ dur: 1.2 + p * 0.5, type: 'lowpass', f: 7000, f2: 120, vol: 1 });
+    tone({ f: 110, f2: 26, dur: 0.9 + p * 0.3, vol: 1 });
+    burst({ dur: 1.8, type: 'lowpass', f: 600, f2: 60, vol: 0.5, delay: 0.25 });
+  },
+  pop() { burst({ dur: 0.25, type: 'lowpass', f: 1500, f2: 200, vol: 0.6 }); tone({ f: 160, f2: 60, dur: 0.2, vol: 0.4 }); },
+  ring() { tone({ f: 4200, f2: 4000, dur: 3, vol: 0.06 }); },
+};
+
+/* ---------------- data ---------------- */
+const PRODUCTS = [
+  { id: 'ps2', name: 'PS2 2g', cols: 8, rows: 60, power: 0.6, db: 114, price: 9, col: '#2f8f5b', col2: '#efe6cc', diff: 'Beginner · small tube' },
+  { id: 'c6', name: 'Cobra 6', cols: 11, rows: 75, power: 1.0, db: 126, price: 16, col: '#b3261e', col2: '#f2c14e', diff: 'Standard · classic banger' },
+  { id: 'c8', name: 'Cobra 8', cols: 15, rows: 90, power: 1.5, db: 135, price: 26, col: '#1d1d1f', col2: '#f2c14e', diff: 'Expert · big charge' },
+];
+const STAGES = ['grind', 'pour', 'tamp', 'seal', 'wick', 'test'];
+const LABEL = { grind: 'Grind', pour: 'Pour', tamp: 'Tamp', seal: 'Seal', wick: 'Wick', test: 'Test' };
+const G = { money: 30, made: 0, best: 0, stage: 'select', prod: null, q: {}, shake: 0, flash: 0, t: 0, overlay: null, uiHit: false };
+let fx = [], ui = [];
+
+/* ---------------- grain sprites (soft, powdery) ---------------- */
+function softSprite(r, g, b, hard, hl) {
+  const S = 16, c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d');
+  const gr = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  gr.addColorStop(0, `rgba(${r},${g},${b},1)`); gr.addColorStop(hard, `rgba(${r},${g},${b},0.8)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  x.fillStyle = gr; x.fillRect(0, 0, S, S);
+  if (hl) { const h2 = x.createRadialGradient(S * 0.38, S * 0.36, 0, S * 0.38, S * 0.36, S * 0.22); h2.addColorStop(0, 'rgba(255,240,220,0.35)'); h2.addColorStop(1, 'rgba(255,240,220,0)'); x.fillStyle = h2; x.fillRect(0, 0, S, S); }
+  return c;
+}
+const POWS = []; for (let k = 0; k < 8; k++) { const v = Math.round(92 + k * 13); POWS.push(softSprite(v - 4, v - 1, v + 5, 0.18, false)); }
+const CLAYS = [[150, 108, 68], [160, 118, 76], [170, 128, 84], [144, 104, 66]].map(([r, g, b]) => softSprite(r, g, b, 0.72, true));
+// grains are splatted into an offscreen layer, then composited softly so they read as powder, not beads
+const GL = document.createElement('canvas'); GL.width = W * 2; GL.height = H * 2; const gctx = GL.getContext('2d'); gctx.scale(2, 2);
+function compositeLayer(bx, by, bw, bh) {
+  bx = Math.max(0, Math.floor(bx)); by = Math.max(0, Math.floor(by)); bw = Math.min(W - bx, Math.ceil(bw)); bh = Math.min(H - by, Math.ceil(bh));
+  if (bw <= 0 || bh <= 0) return;
+  ctx.save(); ctx.filter = 'blur(0.9px)';
+  ctx.drawImage(GL, bx * 2, by * 2, bw * 2, bh * 2, bx, by, bw, bh);
+  ctx.filter = 'none'; ctx.globalAlpha = 0.5;
+  ctx.drawImage(GL, bx * 2, by * 2, bw * 2, bh * 2, bx, by, bw, bh);
+  ctx.restore();
+}
+const DUSTS = softSprite(200, 202, 208, 0.05, false);
+
+/* ---------------- effects ---------------- */
+function addFx(o) { if (fx.length > 3000) return; fx.push(Object.assign({ life: 1, max: 1, g: 0, drag: 0.98, size: 2, rot: 0, vr: 0, type: 'dust', color: '#999', vx: 0, vy: 0 }, o)); }
+function updateFx(dt) {
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const f = fx[i];
+    f.life -= dt;
+    if (f.life <= 0) { fx[i] = fx[fx.length - 1]; fx.pop(); continue; }
+    const dr = Math.pow(f.drag, dt * 60);
+    f.vx *= dr; f.vy *= dr; f.vy += f.g * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.rot += f.vr * dt;
+    if ((f.type === 'debris' || f.type === 'crumb' || f.type === 'ash') && f.y > BENCH - 1) { f.y = BENCH - 1; f.vy *= -0.3; f.vx *= 0.6; f.vr *= 0.5; }
+  }
+}
+function drawFx() {
+  for (const f of fx) {
+    const k = f.life / f.max;
+    if (f.type === 'dust') {
+      const s = f.size * (2 + (1 - k) * 5); ctx.globalAlpha = k * 0.35;
+      ctx.drawImage(DUSTS, f.x - s / 2, f.y - s / 2, s, s);
+    } else if (f.type === 'smoke') {
+      ctx.globalAlpha = k * 0.22; ctx.fillStyle = f.color;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.size * (1 + (1 - k) * 3), 0, 7); ctx.fill();
+    } else if (f.type === 'debris') {
+      ctx.globalAlpha = Math.min(1, k * 3); ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+      ctx.fillStyle = f.color; ctx.fillRect(-f.size, -f.size * 0.45, f.size * 2, f.size * 0.9); ctx.restore();
+    } else if (f.type === 'crumb' || f.type === 'ash') {
+      ctx.globalAlpha = Math.min(1, k * 3); ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(f.x, f.y, f.size / 2, 0, 7); ctx.fill();
+    } else if (f.type === 'ring') {
+      ctx.globalAlpha = k * 0.6; ctx.strokeStyle = f.color; ctx.lineWidth = 2 + k * 10;
+      ctx.beginPath(); ctx.arc(f.x, f.y, (1 - k) * f.size, 0, 7); ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  for (const f of fx) {
+    const k = f.life / f.max;
+    if (f.type === 'spark') {
+      ctx.globalAlpha = Math.min(1, k * 1.5); ctx.strokeStyle = f.color; ctx.lineWidth = f.size;
+      ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x - f.vx * 0.025, f.y - f.vy * 0.025); ctx.stroke();
+    } else if (f.type === 'flame') {
+      ctx.globalAlpha = k * 0.8; ctx.fillStyle = f.color;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.size * k + 0.5, 0, 7); ctx.fill();
+    } else if (f.type === 'glow') {
+      ctx.globalAlpha = k; const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.size);
+      g.addColorStop(0, 'rgba(255,240,200,0.9)'); g.addColorStop(0.3, 'rgba(255,170,60,0.5)'); g.addColorStop(1, 'rgba(255,100,20,0)');
+      ctx.fillStyle = g; ctx.fillRect(f.x - f.size, f.y - f.size, f.size * 2, f.size * 2);
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+}
+function sparkColor() { return ['#fff3c4', '#ffd27a', '#ffb347', '#ff8a2a'][(Math.random() * 4) | 0]; }
+function puff(x, y, n, spd, size = 3) { for (let k = 0; k < n; k++) addFx({ type: 'dust', x: x + rand(-3, 3), y: y + rand(-3, 3), vx: rand(-spd, spd), vy: -rand(spd * 0.3, spd), life: rand(0.8, 1.8), max: 1.8, size: rand(size * 0.6, size * 1.3), drag: 0.93, g: -8 }); }
+
+/* ---------------- drawing helpers ---------------- */
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function panel(x, y, w, h) { ctx.fillStyle = 'rgba(18,12,9,0.82)'; rr(x, y, w, h, 12); ctx.fill(); ctx.strokeStyle = 'rgba(255,214,160,0.18)'; ctx.lineWidth = 1; ctx.stroke(); }
+function text(s, x, y, size = 14, color = '#eadbc0', align = 'left', weight = 600) { ctx.font = `${weight} ${size}px system-ui,-apple-system,Segoe UI,sans-serif`; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'alphabetic'; ctx.fillText(s, x, y); }
+function meter(x, y, w, label, val, opts = {}) {
+  text(label, x, y, 13, '#cdb894');
+  if (opts.right) text(opts.right, x + w, y, 13, '#fff1d6', 'right', 700);
+  const by = y + 7, bh = 12, max = opts.max || 1;
+  ctx.fillStyle = 'rgba(255,255,255,0.08)'; rr(x, by, w, bh, 6); ctx.fill();
+  if (opts.zone) { ctx.fillStyle = 'rgba(90,200,120,0.25)'; ctx.fillRect(x + w * opts.zone[0] / max, by, w * (opts.zone[1] - opts.zone[0]) / max, bh); }
+  if (opts.danger) { ctx.fillStyle = 'rgba(230,60,40,0.3)'; ctx.fillRect(x + w * opts.danger / max, by, w * (1 - opts.danger / max), bh); }
+  if (opts.ghost) { ctx.fillStyle = 'rgba(200,205,215,0.3)'; rr(x, by, Math.max(6, w * clamp(opts.ghost / max, 0, 1)), bh, 6); ctx.fill(); }
+  const v = clamp(val / max, 0, 1);
+  ctx.fillStyle = opts.color || (val >= (opts.good || 0.7) ? '#6fd08c' : val >= (opts.ok || 0.4) ? '#f2c14e' : '#e0644a');
+  if (v > 0) { rr(x, by, Math.max(6, w * v), bh, 6); ctx.fill(); }
+  if (opts.marker != null) { ctx.fillStyle = '#fff'; ctx.fillRect(x + w * clamp(opts.marker / max, 0, 1) - 1, by - 3, 2, bh + 6); }
+}
+function button(x, y, w, h, label, onClick, enabled = true, primary = true) {
+  const hov = enabled && mouse.x > x && mouse.x < x + w && mouse.y > y && mouse.y < y + h;
+  ui.push({ x, y, w, h, onClick, enabled });
+  ctx.fillStyle = !enabled ? 'rgba(80,70,60,0.6)' : primary ? (hov ? '#ffcf5a' : '#f2b631') : (hov ? '#5a4636' : '#43342a');
+  rr(x, y, w, h, 10); ctx.fill();
+  if (enabled && primary) { ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 2; ctx.stroke(); }
+  text(label, x + w / 2, y + h / 2 + 6, 17, !enabled ? '#9a8b78' : primary ? '#2a1a0a' : '#f3e4c8', 'center', 800);
+  return hov;
+}
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16); const r = (n >> 16) + amt, g = ((n >> 8) & 255) + amt, b = (n & 255) + amt;
+  return `rgb(${clamp(r, 0, 255)},${clamp(g, 0, 255)},${clamp(b, 0, 255)})`;
+}
+
+/* ---------------- backgrounds (prerendered) ---------------- */
+const bg = document.createElement('canvas'); bg.width = W * 2; bg.height = H * 2;
+(function () {
+  const b = bg.getContext('2d'); b.scale(2, 2);
+  let g = b.createLinearGradient(0, 0, 0, BENCH); g.addColorStop(0, '#231a14'); g.addColorStop(1, '#3a2b20');
+  b.fillStyle = g; b.fillRect(0, 0, W, BENCH);
+  for (let x = 0; x < W; x += 88) { b.fillStyle = 'rgba(0,0,0,0.22)'; b.fillRect(x, 0, 2, BENCH); b.fillStyle = 'rgba(255,220,170,0.03)'; b.fillRect(x + 2, 0, 1, BENCH); }
+  b.fillStyle = '#4b3a2b'; b.fillRect(930, 110, 300, 330); b.fillStyle = 'rgba(0,0,0,0.35)';
+  for (let y = 125; y < 440; y += 18) for (let x = 945; x < 1230; x += 18) { b.beginPath(); b.arc(x, y, 2.2, 0, 7); b.fill(); }
+  b.fillStyle = '#6b4a2e'; b.fillRect(985, 160, 10, 120); b.fillStyle = '#8b8f96'; b.fillRect(965, 150, 50, 22);
+  b.strokeStyle = '#8b8f96'; b.lineWidth = 7; b.beginPath(); b.moveTo(1060, 160); b.lineTo(1075, 270); b.moveTo(1090, 160); b.lineTo(1075, 270); b.stroke();
+  b.fillStyle = '#b3261e'; for (let i = 0; i < 4; i++) b.fillRect(1120 + i * 22, 180, 14, 70);
+  b.fillStyle = '#c9b48a'; for (let i = 0; i < 4; i++) b.fillRect(1120 + i * 22, 300, 14, 90);
+  b.fillStyle = '#5a4130'; b.fillRect(40, 400, 280, 12); b.fillStyle = '#3d2c20'; b.fillRect(60, 412, 10, 30); b.fillRect(290, 412, 10, 30);
+  const jars = [['#9ea2a8', 'CAKE'], ['#a47a4f', 'CLAY'], ['#d9c9a3', 'DISCS'], ['#3f6b3a', 'FUSE']];
+  jars.forEach(([c, l], i) => {
+    const x = 60 + i * 64; b.fillStyle = 'rgba(200,220,230,0.18)'; b.fillRect(x, 332, 48, 68); b.fillStyle = c; b.fillRect(x + 3, 360, 42, 38);
+    b.fillStyle = '#2b2b2b'; b.fillRect(x - 2, 324, 52, 10); b.fillStyle = '#efe3c6'; b.fillRect(x + 6, 366, 36, 14);
+    b.fillStyle = '#3a2a1a'; b.font = '700 9px system-ui'; b.textAlign = 'center'; b.fillText(l, x + 24, 376);
+  });
+  b.fillStyle = '#f2c14e'; b.fillRect(330, 130, 170, 96); b.fillStyle = '#1b1b1b'; b.fillRect(337, 137, 156, 82);
+  b.fillStyle = '#f2c14e'; b.font = '800 17px system-ui'; b.textAlign = 'center'; b.fillText('NO SPARKS', 415, 165); b.font = '700 12px system-ui';
+  b.fillText('NO SMOKING', 415, 186); b.fillText('TAMP GENTLY', 415, 206);
+  const rg = b.createRadialGradient(640, 60, 10, 640, 380, 760); rg.addColorStop(0, 'rgba(255,214,150,0.32)'); rg.addColorStop(0.5, 'rgba(255,190,120,0.08)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  b.fillStyle = rg; b.fillRect(0, 0, W, H);
+  b.fillStyle = '#111'; b.fillRect(638, 0, 4, 30); b.beginPath(); b.moveTo(600, 62); b.lineTo(680, 62); b.lineTo(662, 30); b.lineTo(618, 30); b.closePath(); b.fill();
+  b.fillStyle = '#ffe9b8'; b.beginPath(); b.ellipse(640, 63, 30, 5, 0, 0, 7); b.fill();
+  g = b.createLinearGradient(0, BENCH, 0, H); g.addColorStop(0, '#8d5d34'); g.addColorStop(0.06, '#704727'); g.addColorStop(1, '#3a2414');
+  b.fillStyle = g; b.fillRect(0, BENCH, W, H - BENCH); b.fillStyle = '#b07a44'; b.fillRect(0, BENCH, W, 3);
+  b.strokeStyle = 'rgba(0,0,0,0.14)'; b.lineWidth = 1.2;
+  for (let i = 0; i < 14; i++) { const y = BENCH + 10 + i * 5.5; b.beginPath(); b.moveTo(0, y); for (let x = 0; x <= W; x += 40) b.lineTo(x, y + Math.sin(x * 0.01 + i) * 2); b.stroke(); }
+  const vg = b.createRadialGradient(640, 380, 300, 640, 380, 900); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.6)');
+  b.fillStyle = vg; b.fillRect(0, 0, W, H);
+})();
+const night = document.createElement('canvas'); night.width = W * 2; night.height = H * 2;
+(function () {
+  const b = night.getContext('2d'); b.scale(2, 2);
+  let g = b.createLinearGradient(0, 0, 0, BENCH); g.addColorStop(0, '#04060d'); g.addColorStop(0.7, '#0f1424'); g.addColorStop(1, '#1d2236');
+  b.fillStyle = g; b.fillRect(0, 0, W, BENCH);
+  for (let i = 0; i < 220; i++) { b.fillStyle = `rgba(255,255,255,${rand(0.2, 0.9)})`; b.fillRect(rand(0, W), rand(0, 520), rand(0.6, 1.8), rand(0.6, 1.8)); }
+  b.fillStyle = '#e9e4cf'; b.beginPath(); b.arc(1080, 110, 34, 0, 7); b.fill(); b.fillStyle = '#04060d'; b.beginPath(); b.arc(1094, 100, 30, 0, 7); b.fill();
+  b.fillStyle = '#080a10';
+  b.beginPath(); b.moveTo(0, 600);
+  for (let x = 0; x <= W; x += 20) b.lineTo(x, 585 - Math.abs(Math.sin(x * 0.013)) * 50 - Math.abs(Math.sin(x * 0.051)) * 20);
+  b.lineTo(W, BENCH); b.lineTo(0, BENCH); b.fill();
+  b.fillStyle = '#0c0e0a'; for (let x = 30; x < W; x += 70) b.fillRect(x, 600, 5, 40); b.fillRect(0, 610, W, 4);
+  g = b.createLinearGradient(0, BENCH, 0, H); g.addColorStop(0, '#1b2215'); g.addColorStop(1, '#0a0d08');
+  b.fillStyle = g; b.fillRect(0, BENCH, W, H - BENCH);
+  b.fillStyle = '#5c5c5c'; b.fillRect(560, BENCH, 160, 10); b.fillStyle = '#3f3f3f'; b.fillRect(560, BENCH + 10, 160, 6);
+  b.strokeStyle = '#26321c'; b.lineWidth = 1.5;
+  for (let i = 0; i < 300; i++) { const x = rand(0, W), y = rand(BENCH + 4, H); b.beginPath(); b.moveTo(x, y); b.lineTo(x + rand(-4, 4), y - rand(4, 12)); b.stroke(); }
+})();
+
+/* =========================================================
+   GRIND — mortar & pestle, polygon fracture, grit physics
+   ========================================================= */
+let GR = null;
+const HX0 = 400, HY0 = 100, HC = 4, HNX = 120, HNY = 140;
+const hHead = new Int32Array(HNX * HNY), hNext = new Int32Array(9000);
+function centroid(pts) {
+  let A = 0, cx = 0, cy = 0; const n = pts.length;
+  for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n]; const c = a[0] * b[1] - b[0] * a[1]; A += c; cx += (a[0] + b[0]) * c; cy += (a[1] + b[1]) * c; }
+  A /= 2; if (Math.abs(A) < 1e-6) return [0, 0, 0]; return [cx / (6 * A), cy / (6 * A), Math.abs(A)];
+}
+function splitPoly(pts, px, py, nx, ny) {
+  const A = [], B = [], n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    const da = (a[0] - px) * nx + (a[1] - py) * ny, db = (b[0] - px) * nx + (b[1] - py) * ny;
+    (da >= 0 ? A : B).push(a);
+    if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); const q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; A.push(q); B.push(q); }
+  }
+  return [A, B];
+}
+function chunkFrom(pts, x, y, a, shadeV) {
+  const [cx, cy, area] = centroid(pts); const ca = Math.cos(a), sa = Math.sin(a);
+  return { x: x + cx * ca - cy * sa, y: y + cx * sa + cy * ca, vx: 0, vy: 0, a, va: 0, pts: pts.map(p => [p[0] - cx, p[1] - cy]), area, r: Math.sqrt(area / Math.PI), hp: Math.sqrt(area) * 0.8, shade: shadeV == null ? rand(-10, 10) : shadeV };
+}
+function mkChunk(x, y, r) {
+  const k = 8 + ((Math.random() * 4) | 0), pts = [];
+  for (let i = 0; i < k; i++) { const a = i / k * Math.PI * 2 + rand(-0.2, 0.2), q = r * rand(0.72, 1.12); pts.push([Math.cos(a) * q, Math.sin(a) * q]); }
+  return chunkFrom(pts, x, y, rand(0, 6.28));
+}
+function initGrind() {
+  GR = { cx: 640, cy: 400, R: 200, chunks: [], grains: [], P: { x: 640, y: 260, px: 640, py: 260, vx: 0, vy: 0, r: 26, act: false, sp: 0 }, fine: 0, contact: 0, mass0: 0 };
+  const n = 7 + Math.round(G.prod.cols * 0.2);
+  for (let i = 0; i < n; i++) GR.chunks.push(mkChunk(640 + rand(-110, 110), 500 + rand(-50, 60), rand(17, 26)));
+}
+function bowlCon(o, rad, rest) {
+  const sp = Math.hypot(o.vx, o.vy); if (sp > 420) { o.vx *= 420 / sp; o.vy *= 420 / sp; }
+  if (o.y < GR.cy + 10 && Math.abs(o.x - GR.cx) > GR.R - rad) { const sg = Math.sign(o.x - GR.cx); o.x = GR.cx + sg * (GR.R - rad); if (o.vx * sg > 0) o.vx *= -0.3; }
+  if (o.y < GR.cy - 200) { o.y = GR.cy - 200; o.vy = Math.abs(o.vy) * 0.3; }
+  const dx = o.x - GR.cx, dy = o.y - GR.cy, d = Math.hypot(dx, dy) || 1e-6;
+  if (o.y > GR.cy - 8 && d > GR.R - rad) {
+    const nx = dx / d, ny = dy / d; o.x = GR.cx + nx * (GR.R - rad); o.y = GR.cy + ny * (GR.R - rad);
+    const vn = o.vx * nx + o.vy * ny; if (vn > 0) { o.vx -= (1 + rest) * vn * nx; o.vy -= (1 + rest) * vn * ny; }
+    // rolling/sliding friction along the stone
+    o.vx *= 0.94; o.vy *= 0.94; return true;
+  }
+  return false;
+}
+function spawnGrit(x, y, n, spread, cmin = 0.75) {
+  for (let k = 0; k < n && GR.grains.length < 8800; k++) GR.grains.push({ x: x + rand(-spread, spread), y: y + rand(-spread, spread), vx: rand(-90, 90), vy: rand(-150, 10), c: rand(cmin, 1) });
+}
+function breakChunk(i, hx, hy) {
+  const ch = GR.chunks[i]; GR.chunks.splice(i, 1);
+  sfx.crack(clamp(ch.r / 18, 0.4, 1)); G.shake = Math.max(G.shake, 1 + ch.r / 10);
+  // fracture plane runs through (near) the impact point
+  const ca = Math.cos(-ch.a), sa = Math.sin(-ch.a);
+  const lx = ((hx - ch.x) * ca - (hy - ch.y) * sa) * 0.35, ly = ((hx - ch.x) * sa + (hy - ch.y) * ca) * 0.35;
+  const ang = rand(0, Math.PI), nx = Math.cos(ang), ny = Math.sin(ang);
+  const halves = splitPoly(ch.pts, lx, ly, nx, ny);
+  const wnx = nx * Math.cos(ch.a) - ny * Math.sin(ch.a), wny = nx * Math.sin(ch.a) + ny * Math.cos(ch.a);
+  const pieces = [];
+  halves.forEach((pts, k) => {
+    if (pts.length < 3) return;
+    let parts = [pts];
+    const ar = centroid(pts)[2];
+    if (ar > 650) { const [c0, c1] = centroid(pts); const a2 = rand(0, Math.PI); parts = splitPoly(pts, c0, c1, Math.cos(a2), Math.sin(a2)).filter(p => p.length >= 3); }
+    parts.forEach(p => pieces.push([p, k ? -1 : 1]));
+  });
+  for (const [pts, sg] of pieces) {
+    const [pcx, pcy, area] = centroid(pts);
+    const wx = ch.x + pcx * Math.cos(ch.a) - pcy * Math.sin(ch.a), wy = ch.y + pcx * Math.sin(ch.a) + pcy * Math.cos(ch.a);
+    if (area < 140) { spawnGrit(wx, wy, Math.round(area / 5.5), Math.sqrt(area) * 0.5, 0.7); continue; }
+    const c = chunkFrom(pts, ch.x, ch.y, ch.a, ch.shade);
+    const sp = rand(50, 140);
+    c.vx = ch.vx + wnx * sg * sp + GR.P.vx * 0.15; c.vy = ch.vy + wny * sg * sp - 60; c.va = ch.va + rand(-6, 6);
+    GR.chunks.push(c);
+  }
+  spawnGrit(ch.x + lx, ch.y + ly, Math.round(Math.sqrt(ch.area) * 0.7), 4, 0.6);
+  puff(ch.x, ch.y, 6, 50, 3);
+}
+function updateGrind(dt) {
+  const P = GR.P;
+  P.px = P.x; P.py = P.y;
+  P.x = lerp(P.x, mouse.x, 0.6); P.y = lerp(P.y, mouse.y, 0.6);
+  P.act = mouse.down && !G.uiHit && P.y > GR.cy - 50;
+  if (P.act) {
+    const dx = P.x - GR.cx, dy = P.y - GR.cy, d = Math.hypot(dx, dy), lim = GR.R - P.r - 3;
+    if (d > lim) { P.x = GR.cx + dx / d * lim; P.y = GR.cy + dy / d * lim; }
+  }
+  P.vx = (P.x - P.px) / dt; P.vy = (P.y - P.py) / dt;
+  const speed = Math.hypot(P.vx, P.vy); P.sp = lerp(P.sp, speed, 0.3);
+  let contact = 0;
+  const sub = 2, h = dt / sub;
+  for (let s = 0; s < sub; s++) {
+    for (let i = GR.chunks.length - 1; i >= 0; i--) {
+      const ch = GR.chunks[i];
+      ch.vy += 900 * h; ch.x += ch.vx * h; ch.y += ch.vy * h; ch.a += ch.va * h; ch.va *= 0.985;
+      if (bowlCon(ch, ch.r * 0.9, 0.2)) ch.va = lerp(ch.va, ch.vx / Math.max(4, ch.r), 0.2);
+      if (P.act) {
+        const dx = ch.x - P.x, dy = ch.y - P.y, d = Math.hypot(dx, dy) || 1e-6, md = ch.r * 0.9 + P.r;
+        if (d < md) {
+          const ov = md - d; ch.x += dx / d * ov; ch.y += dy / d * ov;
+          ch.vx = lerp(ch.vx, P.vx, 0.25) + dx / d * 25; ch.vy = lerp(ch.vy, P.vy, 0.25) + dy / d * 25;
+          // a chunk pinned between pestle and stone takes the crushing load
+          const wd = GR.R - Math.hypot(ch.x - GR.cx, ch.y - GR.cy);
+          const pinned = wd < ch.r * 1.15 ? 2.2 : 0.7;
+          ch.hp -= (ov * 0.3 + Math.min(speed, 1600) * h * 0.03 + Math.max(0, P.vy) * h * 0.04) * pinned;
+          contact += 2;
+          if (ch.hp <= 0) { breakChunk(i, P.x + dx / d * P.r, P.y + dy / d * P.r); continue; }
+        }
+      }
+    }
+    for (let i = 0; i < GR.chunks.length; i++) for (let j = i + 1; j < GR.chunks.length; j++) {
+      const a = GR.chunks[i], b = GR.chunks[j]; const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6, md = (a.r + b.r) * 0.9;
+      if (d < md) {
+        const ma = a.area, mb = b.area, o = md - d, nx = dx / d, ny = dy / d;
+        a.x -= nx * o * mb / (ma + mb); a.y -= ny * o * mb / (ma + mb); b.x += nx * o * ma / (ma + mb); b.y += ny * o * ma / (ma + mb);
+        const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rv < 0) { const j2 = -1.3 * rv / (1 / ma + 1 / mb); a.vx -= j2 / ma * nx; a.vy -= j2 / ma * ny; b.vx += j2 / mb * nx; b.vy += j2 / mb * ny; }
+      }
+    }
+    const gs = GR.grains;
+    for (const g of gs) {
+      g.vy += 900 * h; g.vx *= 0.995; g.x += g.vx * h; g.y += g.vy * h;
+      bowlCon(g, 1 + g.c, 0.05);
+      if (P.act) {
+        const dx = g.x - P.x, dy = g.y - P.y, d2 = dx * dx + dy * dy, md = P.r + 1.5 + g.c;
+        if (d2 < md * md) {
+          const d = Math.sqrt(d2) || 1e-6; g.x = P.x + dx / d * md; g.y = P.y + dy / d * md;
+          g.vx = P.vx * 0.55 + dx / d * 20; g.vy = P.vy * 0.55 + dy / d * 20;
+          // shear between pestle and grit grinds it finer
+          if (speed > 30) g.c = Math.max(0, g.c - h * Math.min(speed, 1500) * 0.0042);
+          contact += 0.05;
+        }
+      }
+      for (const ch of GR.chunks) {
+        const dx = g.x - ch.x, dy = g.y - ch.y, md = ch.r * 0.9 + 1.2, d2 = dx * dx + dy * dy;
+        if (d2 < md * md) { const d = Math.sqrt(d2) || 1e-6; g.x = ch.x + dx / d * md; g.y = ch.y + dy / d * md; g.vx = ch.vx * 0.6; g.vy = ch.vy * 0.6; if (P.act && speed > 100) g.c = Math.max(0, g.c - h * 0.15); }
+      }
+    }
+    grainCollide(gs);
+  }
+  let sum = 0, mass = 0;
+  for (const g of GR.grains) { sum += 1 - g.c; mass += 1; }
+  for (const ch of GR.chunks) mass += ch.area / 5.5;
+  GR.fine = mass ? sum / mass : 0;
+  GR.contact = lerp(GR.contact, Math.min(1, contact / 8), 0.3);
+  setLoop(grindN, P.act ? clamp(P.sp / 1400, 0, 0.55) * (0.25 + GR.contact) : 0, 500 + P.sp * 0.8);
+  if (P.act && P.sp > 250 && Math.random() < GR.contact * (0.3 + GR.fine)) puff(P.x + rand(-20, 20), P.y + P.r * 0.5, 1, 40, 3);
+}
+function grainCollide(gs) {
+  hHead.fill(-1);
+  const n = gs.length;
+  for (let i = 0; i < n; i++) {
+    const g = gs[i]; const cx = ((g.x - HX0) / HC) | 0, cy = ((g.y - HY0) / HC) | 0;
+    if (cx < 0 || cy < 0 || cx >= HNX || cy >= HNY) { g.h = -1; continue; }
+    const k = cy * HNX + cx; g.h = k; hNext[i] = hHead[k]; hHead[k] = i;
+  }
+  for (let i = 0; i < n; i++) {
+    const g = gs[i]; if (g.h < 0) continue;
+    const cx = g.h % HNX, cy = (g.h / HNX) | 0;
+    for (let yy = cy - 1; yy <= cy + 1; yy++) {
+      if (yy < 0 || yy >= HNY) continue;
+      for (let xx = cx - 1; xx <= cx + 1; xx++) {
+        if (xx < 0 || xx >= HNX) continue;
+        let j = hHead[yy * HNX + xx];
+        while (j >= 0) {
+          if (j > i) {
+            const o = gs[j]; const dx = o.x - g.x, dy = o.y - g.y, d2 = dx * dx + dy * dy, md = 2.2 + (g.c + o.c) * 0.7;
+            if (d2 < md * md && d2 > 1e-8) {
+              const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, push = (md - d) * 0.5;
+              g.x -= nx * push; g.y -= ny * push; o.x += nx * push; o.y += ny * push;
+              const vn = (o.vx - g.vx) * nx + (o.vy - g.vy) * ny;
+              if (vn < 0) { const im = vn * 0.5; g.vx += im * nx; g.vy += im * ny; o.vx -= im * nx; o.vy -= im * ny; }
+              const tvx = (o.vx - g.vx) * 0.08, tvy = (o.vy - g.vy) * 0.08; g.vx += tvx; g.vy += tvy; o.vx -= tvx; o.vy -= tvy;
+            }
+          }
+          j = hNext[j];
+        }
+      }
+    }
+  }
+}
+function drawGrind() {
+  const { cx, cy, R } = GR;
+  ctx.fillStyle = '#4b4743'; rr(cx - 120, BENCH - 46, 240, 46, 8); ctx.fill();
+  let g = ctx.createRadialGradient(cx - 60, cy + 40, 40, cx, cy, R + 30);
+  g.addColorStop(0, '#8c8780'); g.addColorStop(1, '#4e4a45');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R + 24, 0, Math.PI); ctx.closePath(); ctx.fill();
+  g = ctx.createRadialGradient(cx, cy - 40, 20, cx, cy + 40, R);
+  g.addColorStop(0, '#3a3734'); g.addColorStop(1, '#25221f');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI); ctx.closePath(); ctx.fill();
+  // grit: coarse = darker & bigger, fine = pale & small, all soft-edged
+  if (GR.grains.length) {
+    gctx.clearRect(cx - R - 30, cy - 220, 2 * R + 60, R + 260);
+    for (const gr of GR.grains) {
+      const s = 3.6 + gr.c * 3.4, k = clamp(Math.round((1 - gr.c) * 6.4 + 0.6), 0, 7);
+      gctx.drawImage(POWS[k], gr.x - s / 2, gr.y - s / 2, s, s);
+    }
+    compositeLayer(cx - R - 30, cy - 220, 2 * R + 60, R + 260);
+  }
+  for (const ch of GR.chunks) {
+    ctx.save(); ctx.translate(ch.x, ch.y); ctx.rotate(ch.a);
+    ctx.beginPath(); ch.pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
+    const gg = ctx.createLinearGradient(-ch.r, -ch.r, ch.r, ch.r);
+    gg.addColorStop(0, `hsl(220,4%,${58 + ch.shade * 0.4}%)`); gg.addColorStop(1, `hsl(220,5%,${34 + ch.shade * 0.4}%)`);
+    ctx.fillStyle = gg; ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 1.2; ctx.stroke();
+    const dmg = 1 - ch.hp / (Math.sqrt(ch.area) * 0.8);
+    if (dmg > 0.25) { ctx.strokeStyle = `rgba(25,25,28,${dmg * 0.8})`; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(-ch.r * 0.6, -ch.r * 0.1); ctx.lineTo(-ch.r * 0.1, ch.r * 0.15); ctx.lineTo(ch.r * 0.5 * dmg, -ch.r * 0.35); ctx.stroke(); }
+    ctx.restore();
+  }
+  ctx.fillStyle = '#9a958d'; rr(cx - R - 26, cy - 8, 2 * R + 52, 16, 8); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(cx - R - 20, cy - 6, 2 * R + 40, 3);
+  const P = GR.P, lift = P.act ? 0 : 26, hx = P.x, hy = P.y - lift;
+  if (!P.act) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(hx, P.y + 18, 22, 6, 0, 0, 7); ctx.fill(); }
+  const tx = hx + 70, ty = hy - 230;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#6f6a63'; ctx.lineWidth = 26; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
+  ctx.strokeStyle = '#8f8a82'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(hx - 4, hy - 6); ctx.lineTo(tx - 6, ty); ctx.stroke();
+  ctx.lineCap = 'butt';
+  g = ctx.createRadialGradient(hx - 8, hy - 8, 4, hx, hy, P.r);
+  g.addColorStop(0, '#aaa59c'); g.addColorStop(1, '#5d5852');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(hx, hy, P.r, 0, 7); ctx.fill();
+  // powder dusting on the pestle head once it's fine
+  if (GR.fine > 0.3) { ctx.globalAlpha = GR.fine * 0.5; ctx.drawImage(DUSTS, hx - P.r, hy - 4, P.r * 2, P.r * 1.2); ctx.globalAlpha = 1; }
+}
+
+/* =========================================================
+   GRAIN ENGINE — shared by pour / tamp / seal / wick
+   Position-based dynamics: each grain keeps a "looseness" L.
+   Loose grains rest further apart (air between them); impacts
+   and pressure lower L, so the bed physically sinks and densifies.
+   ========================================================= */
+const MAXP = 6000, PR = 1.6, CR = 2.4, LF = 0.34, SUB = 3, HSUB = 1 / 60 / SUB, GRAV = 1100;
+const PX = new Float32Array(MAXP), PY = new Float32Array(MAXP), OX = new Float32Array(MAXP), OY = new Float32Array(MAXP);
+const PRAD = new Float32Array(MAXP), PL = new Float32Array(MAXP), PSH = new Float32Array(MAXP);
+const PT = new Uint8Array(MAXP), PF = new Uint8Array(MAXP), DEL = new Uint8Array(MAXP), PIN = new Uint8Array(MAXP);
+let NP = 0;
+const POW = 0, CLAY = 1;
+function addP(x, y, t, l, vx = 0, vy = 0) {
+  if (NP >= MAXP) return -1; const i = NP++;
+  PX[i] = x; PY[i] = y; OX[i] = x - vx * HSUB; OY[i] = y - vy * HSUB;
+  PRAD[i] = t === CLAY ? CR : PR; PL[i] = l; PSH[i] = Math.random(); PT[i] = t; PF[i] = 0; DEL[i] = 0; PIN[i] = 0; return i;
+}
+function compactArrays() {
+  let j = 0;
+  for (let i = 0; i < NP; i++) {
+    if (DEL[i]) continue;
+    if (i !== j) { PX[j] = PX[i]; PY[j] = PY[i]; OX[j] = OX[i]; OY[j] = OY[i]; PRAD[j] = PRAD[i]; PL[j] = PL[i]; PSH[j] = PSH[i]; PT[j] = PT[i]; PF[j] = PF[i]; PIN[j] = PIN[i]; }
+    DEL[j] = 0; j++;
+  }
+  NP = j;
+}
+const HS = 8, HW = Math.ceil(W / HS) + 2, HHt = Math.ceil(H / HS) + 2;
+const pHead = new Int32Array(HW * HHt), pNext = new Int32Array(MAXP), pCell = new Int32Array(MAXP);
+function buildHash() {
+  pHead.fill(-1);
+  for (let i = 0; i < NP; i++) {
+    let cx = ((PX[i] / HS) | 0) + 1, cy = ((PY[i] / HS) | 0) + 1;
+    cx = cx < 0 ? 0 : cx >= HW ? HW - 1 : cx; cy = cy < 0 ? 0 : cy >= HHt ? HHt - 1 : cy;
+    const k = cy * HW + cx; pCell[i] = k; pNext[i] = pHead[k]; pHead[k] = i;
+  }
+}
+function solvePairs() {
+  for (let i = 0; i < NP; i++) {
+    const k = pCell[i], cx = k % HW, cy = (k / HW) | 0, fi = PF[i];
+    for (let yy = cy - 1; yy <= cy + 1; yy++) {
+      if (yy < 0 || yy >= HHt) continue;
+      for (let xx = cx - 1; xx <= cx + 1; xx++) {
+        if (xx < 0 || xx >= HW) continue;
+        let j = pHead[yy * HW + xx];
+        while (j >= 0) {
+          if (j > i && !(fi && PF[j])) {
+            const dx = PX[j] - PX[i], dy = PY[j] - PY[i], d2 = dx * dx + dy * dy;
+            const both = PT[i] === CLAY && PT[j] === CLAY;
+            const rest = (PRAD[i] + PRAD[j]) * (1 + LF * (PL[i] + PL[j]) * 0.5);
+            const reach = both ? rest * 1.3 : rest;
+            if (d2 < reach * reach && d2 > 1e-8) {
+              const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, wi = fi ? 0 : 1, wj = PF[j] ? 0 : 1, ws = wi + wj;
+              if (d < rest) {
+                const c = (rest - d) / ws;
+                PX[i] -= nx * c * wi; PY[i] -= ny * c * wi; PX[j] += nx * c * wj; PY[j] += ny * c * wj;
+                // Coulomb-ish friction: kill part of the relative sliding at each contact
+                const mu = both ? 0.6 : 0.34;
+                const rvx = (PX[j] - OX[j]) - (PX[i] - OX[i]), rvy = (PY[j] - OY[j]) - (PY[i] - OY[i]);
+                const f = (-rvx * ny + rvy * nx) * mu / ws;
+                PX[i] -= ny * f * wi; PY[i] += nx * f * wi; PX[j] += ny * f * wj; PY[j] -= nx * f * wj;
+              } else {
+                // clay cohesion: neighbouring clay grains stick together
+                const c = (d - rest) * 0.14 / ws;
+                PX[i] += nx * c * wi; PY[i] += ny * c * wi; PX[j] -= nx * c * wj; PY[j] -= ny * c * wj;
+              }
+            }
+          }
+          j = pNext[j];
+        }
+      }
+    }
+  }
+}
+// boundary configuration for the current stage
+const BD = { funnel: false, scoop: false, rammer: false, paper: false };
+let FUN = [], SCS = [];
+function segPush2(i, a, b, th) {
+  const ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey, x = PX[i], y = PY[i];
+  const t = ((x - a.x) * ex + (y - a.y) * ey) / L2; if (t < -0.03 || t > 1.03) return;
+  const L = Math.sqrt(L2), nx = -ey / L, ny = ex / L;
+  const s = (x - a.x) * nx + (y - a.y) * ny, s0 = (OX[i] - a.x) * nx + (OY[i] - a.y) * ny, side = s0 >= 0 ? 1 : -1;
+  if (s * side < th) {
+    const push = side * th - s; PX[i] = x + nx * push; PY[i] = y + ny * push;
+    OX[i] += (PX[i] - OX[i]) * 0.04; OY[i] += (PY[i] - OY[i]) * 0.04; // sliding friction on the funnel
+  }
+}
+function segPushIn(i, a, b, th) {
+  const ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey, x = PX[i], y = PY[i];
+  const t = ((x - a.x) * ex + (y - a.y) * ey) / L2; if (t < -0.05 || t > 1.05) return;
+  const L = Math.sqrt(L2), nx = -ey / L, ny = ex / L;
+  const s = (x - a.x) * nx + (y - a.y) * ny, s0 = (OX[i] - a.x) * nx + (OY[i] - a.y) * ny;
+  if (s > -th && s < 8 && s0 < 6) { const push = -th - s; PX[i] = x + nx * push; PY[i] = y + ny * push; OX[i] += (PX[i] - OX[i]) * 0.06; OY[i] += (PY[i] - OY[i]) * 0.06; }
+}
+function bounds() {
+  const tube = T && !T.destroyed, xl = T.x0, xr = T.x0 + T.iw, ol = xl - T.wall, oR = xr + T.wall, top = T.top;
+  for (let i = 0; i < NP; i++) {
+    if (PF[i]) continue;
+    const r = PRAD[i];
+    if (BD.funnel && !PIN[i]) for (const [a, b] of FUN) segPush2(i, a, b, r + 1.5);
+    if (BD.scoop) for (const [a, b] of SCS) segPushIn(i, a, b, r + 1);
+    let x = PX[i], y = PY[i]; const ox = OX[i], oy = OY[i];
+    if (tube && y + r > top && x + r > ol && x - r < oR) {
+      if (ox >= xl && ox <= xr) {
+        if (x < xl + r) { x = xl + r; OY[i] += (y - OY[i]) * 0.12; }      // wall friction
+        if (x > xr - r) { x = xr - r; OY[i] += (y - OY[i]) * 0.12; }
+        if (y > T.plugTop - r) { y = T.plugTop - r; OX[i] += (x - OX[i]) * 0.3; }
+        if (BD.rammer && y < RM.y + r && y > RM.y - 40) y = RM.y + r;
+        if (BD.paper && PT[i] === CLAY) { const py = paperY(x); if (y > py - r) { y = py - r; OX[i] += (x - OX[i]) * 0.3; } }
+      } else if (oy + r <= top + 1.5) {
+        y = top - r; const mid = x < T.cx ? (ol + xl) / 2 : (xr + oR) / 2; x += x < mid ? -0.25 : 0.25;
+      } else { x = x < T.cx ? ol - r : oR + r; }
+    }
+    if (y > BENCH - r) { y = BENCH - r; OX[i] += (x - OX[i]) * 0.5; }
+    if (x < -30 || x > W + 30 || y > H + 20) DEL[i] = 1;
+    PX[i] = x; PY[i] = y;
+  }
+}
+function simulate(preSub) {
+  const g = GRAV * HSUB * HSUB;
+  for (let s = 0; s < SUB; s++) {
+    if (preSub) preSub((s + 1) / SUB); // move kinematic colliders in small steps so grains can't tunnel
+    for (let i = 0; i < NP; i++) {
+      if (PF[i]) continue;
+      const vx = (PX[i] - OX[i]) * 0.997, vy = (PY[i] - OY[i]) * 0.997;
+      OX[i] = PX[i]; OY[i] = PY[i]; PX[i] += vx; PY[i] += vy + g;
+    }
+    buildHash();
+    for (let it = 0; it < 2; it++) { solvePairs(); bounds(); }
+  }
+  let any = false; for (let i = 0; i < NP; i++) if (DEL[i]) { any = true; break; }
+  if (any) compactArrays();
+}
+function drawGrains() {
+  if (!NP) return;
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let i = 0; i < NP; i++) { const x = PX[i], y = PY[i]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  x0 -= 10; y0 -= 10; x1 += 10; y1 += 10;
+  gctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+  for (let i = 0; i < NP; i++) {
+    if (PT[i] === POW) {
+      // loose powder scatters more light (paler); packed powder is denser and darker
+      const k = clamp(Math.round((0.15 + PL[i] * 0.6 + (PSH[i] - 0.5) * 0.22) * 7), 0, 7), s = PR * 4.4;
+      gctx.drawImage(POWS[k], PX[i] - s / 2, PY[i] - s / 2, s, s);
+    } else {
+      const s = CR * 4.5;
+      gctx.drawImage(CLAYS[(PSH[i] * 4) | 0], PX[i] - s / 2, PY[i] - s / 2, s, s);
+    }
+  }
+  compositeLayer(x0, y0, x1 - x0, y1 - y0);
+}
+function inTube(i) { return PX[i] > T.x0 && PX[i] < T.x0 + T.iw && PY[i] > T.top - 2; }
+// robust top of a granular bed inside the tube (ignores a few stray grains)
+function bedTop(type) {
+  const bh = 2, nb = Math.ceil((BENCH - T.top) / bh) + 2, counts = new Uint16Array(nb);
+  let total = 0;
+  for (let i = 0; i < NP; i++) {
+    if (PT[i] !== type || !inTube(i)) continue;
+    const b = clamp(((PY[i] - T.top) / bh) | 0, 0, nb - 1); counts[b]++; total++;
+  }
+  if (!total) return null;
+  const need = Math.min(total, Math.max(3, T.iw / (2 * PRAD_OF(type)) * 0.55));
+  let cum = 0; for (let b = 0; b < nb; b++) { cum += counts[b]; if (cum >= need) return T.top + b * bh - PRAD_OF(type); }
+  return null;
+}
+function PRAD_OF(t) { return t === CLAY ? CR : PR; }
+function bedStats(type, onlyInTube = true) {
+  let n = 0, l = 0;
+  for (let i = 0; i < NP; i++) { if (PT[i] !== type || (onlyInTube && !inTube(i))) continue; n++; l += PL[i]; }
+  return { n, l: n ? l / n : 0 };
+}
+
+/* ---------------- TUBE ---------------- */
+let T = null;
+function newTube(p) {
+  const iw = p.cols * 4, ih = p.rows * 4;
+  T = { p, iw, ih, wall: 10, cx: 640, x0: 640 - iw / 2, top: BENCH - ih, plugTop: BENCH - 24, destroyed: false, burnt: false, paperYs: null, paperHole: null };
+  const hT = (p.rows - 26) * 0.85 * 4;
+  T.target = Math.round(iw * hT / (0.866 * 4 * PR * PR));
+  T.clayTarget = Math.round(iw * 30 / (0.866 * 4 * CR * CR));
+  T.plugDots = []; for (let k = 0; k < iw * 24 / 7; k++) T.plugDots.push([T.x0 + rand(0, iw), rand(T.plugTop + 1, BENCH - 1), (Math.random() * 4) | 0]);
+}
+function drawTubeInterior() {
+  const { x0, iw, top } = T, Ht = BENCH - top;
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(T.cx, BENCH + 2, iw / 2 + T.wall + 14, 5, 0, 0, 7); ctx.fill();
+  const g = ctx.createLinearGradient(x0, 0, x0 + iw, 0); g.addColorStop(0, '#120c09'); g.addColorStop(0.5, '#2b2019'); g.addColorStop(1, '#120c09');
+  ctx.fillStyle = g; ctx.fillRect(x0, top, iw, Ht);
+  ctx.fillStyle = '#8f6a45'; ctx.fillRect(x0, T.plugTop, iw, BENCH - T.plugTop);
+  for (const [x, y, k] of T.plugDots) ctx.drawImage(CLAYS[k], x - 3.5, y - 3.5, 7, 7);
+}
+function drawPaper() {
+  if (!T.paperYs) return;
+  ctx.strokeStyle = '#e3d3a8'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+  const n = T.paperYs.length; ctx.beginPath(); let pen = false;
+  for (let k = 0; k < n; k++) {
+    const x = T.x0 + k * T.iw / (n - 1), y = T.paperYs[k];
+    if (T.paperHole != null && Math.abs(x - T.paperHole) < 3.5) { pen = false; continue; }
+    pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true;
+  }
+  ctx.stroke(); ctx.lineCap = 'butt';
+}
+function paperY(x) {
+  const ys = T.paperYs, n = ys.length, f = clamp((x - T.x0) / T.iw * (n - 1), 0, n - 1.001), k = f | 0;
+  return lerp(ys[k], ys[k + 1], f - k);
+}
+function drawTubeWalls() {
+  const { x0, iw, top, wall, p } = T; const Ht = BENCH - top;
+  for (const side of [x0 - wall, x0 + iw]) {
+    const g = ctx.createLinearGradient(side, 0, side + wall, 0); g.addColorStop(0, '#9b7650'); g.addColorStop(1, '#7a5a3a');
+    ctx.fillStyle = g; ctx.fillRect(side, top, wall, Ht);
+    ctx.fillStyle = 'rgba(60,40,20,0.35)'; for (let k = 2; k < wall; k += 2.5) ctx.fillRect(side + k, top, 0.8, Ht);
+    const outer = side < x0 ? side : side + wall - 3;
+    ctx.fillStyle = p.col; ctx.fillRect(outer, top, 3, Ht);
+    ctx.fillStyle = p.col2; for (let y = top + 10; y < BENCH - 6; y += 34) ctx.fillRect(outer, y, 3, 10);
+    ctx.fillStyle = '#c9a77c'; ctx.fillRect(side, top - 1, wall, 2);
+  }
+  text('cutaway view', T.cx, BENCH + 22, 11, 'rgba(255,230,200,0.45)', 'center', 500);
+}
+
+/* ---------------- POUR ---------------- */
+// the scoop is a real container: its walls are moving colliders, grains slide out over the lip
+const SC = { tilt: 0, x: 640, y: 200, px: 640, py: 200, cap: 300 };
+const SCOOP_LOCAL = [[-64, -32], [-64, 14], [-56, 22], [40, 22], [64, -26]];
+const SUPPLY = { x: 230, y: BENCH, w: 170, reserve: 0, max: 1 };
+function initPour() {
+  newTube(G.prod); NP = 0;
+  const fine = G.q.fine || 0.5;
+  T.l0 = clamp(0.5 + 0.5 * (1 - fine), 0.5, 1);
+  SUPPLY.max = SUPPLY.reserve = Math.round(T.target * 1.5);
+  SC.tilt = 0; SC.x = SC.px = 640; SC.y = SC.py = T.top - 170; SC.dipped = false; SC.vx = SC.vy = 0;
+  BD.funnel = true; BD.scoop = true; BD.rammer = false; BD.paper = false;
+  const xl = T.x0, xr = T.x0 + T.iw, top = T.top;
+  FUN = [[{ x: T.cx - 125, y: top - 125 }, { x: xl + 1, y: top - 22 }], [{ x: xl + 1, y: top - 22 }, { x: xl + 1, y: top + 6 }],
+         [{ x: T.cx + 125, y: top - 125 }, { x: xr - 1, y: top - 22 }], [{ x: xr - 1, y: top - 22 }, { x: xr - 1, y: top + 6 }]];
+  scoopSegs(); fillScoop(true);
+}
+function scoopWorld(lx, ly) { const c = Math.cos(SC.tilt), s = Math.sin(SC.tilt); return { x: SC.x + lx * c - ly * s, y: SC.y + lx * s + ly * c }; }
+function scoopSegs() { SCS = []; for (let k = 0; k < SCOOP_LOCAL.length - 1; k++) SCS.push([scoopWorld(...SCOOP_LOCAL[k]), scoopWorld(...SCOOP_LOCAL[k + 1])]); }
+function markInScoop() {
+  const c = Math.cos(-SC.tilt), s = Math.sin(-SC.tilt); let n = 0;
+  for (let i = 0; i < NP; i++) {
+    const dx = PX[i] - SC.x, dy = PY[i] - SC.y, lx = dx * c - dy * s, ly = dx * s + dy * c;
+    const fx = 40 + (22 - ly) * (24 / 48);
+    PIN[i] = (lx > -66 && lx < fx + 3 && ly > -70 && ly < 25) ? 1 : 0; n += PIN[i];
+  }
+  return n;
+}
+function fillScoop(force) {
+  const have = markInScoop(); let room = SC.cap - have; if (room <= 0 || SUPPLY.reserve <= 0) return 0;
+  const svx = (SC.x - SC.px) * 60, svy = (SC.y - SC.py) * 60; let added = 0;
+  // drop fresh powder in from above the scoop's open top, onto whatever is already in it
+  for (let ly = -34; ly > -66 && room > 0 && SUPPLY.reserve > 0; ly -= 3.6) {
+    for (let lx = -58; lx < 34 && room > 0 && SUPPLY.reserve > 0; lx += 3.6) {
+      const p = scoopWorld(lx + rand(-0.8, 0.8), ly + rand(-0.8, 0.8));
+      addP(p.x, p.y, POW, T.l0 * rand(0.9, 1), svx, svy); room--; SUPPLY.reserve--; added++;
+    }
+  }
+  if (added && !force) { sfx.rustle(); puff(SC.x, SC.y - 20, 6, 30, 4); }
+  return added;
+}
+function updatePour(dt) {
+  SC.px = SC.x; SC.py = SC.y;
+  const t0 = SC.tilt;
+  // the scoop has inertia; yanking it around flings powder out
+  // smooth, acceleration-limited hand motion (a hard stop would throw powder out of the scoop)
+  {
+    const AMAX = 600; // ~0.55 g: gentle enough that a full scoop doesn't slosh over the lip
+    const dx = mouse.x - SC.x, dy = Math.min(mouse.y, BENCH - 40) - SC.y, d = Math.hypot(dx, dy);
+    const sp = d > 0.5 ? Math.min(380, Math.sqrt(2 * AMAX * 0.8 * d), d * 10) : 0;
+    const wx = d > 0.5 ? dx / d * sp : 0, wy = d > 0.5 ? dy / d * sp : 0;
+    let ax = wx - SC.vx, ay = wy - SC.vy; const am = Math.hypot(ax, ay), lim = AMAX * dt;
+    if (am > lim) { ax *= lim / am; ay *= lim / am; }
+    SC.vx += ax; SC.vy += ay;
+  }
+  const mx = SC.vx * dt, my = SC.vy * dt;
+  const tgt = mouse.down && !G.uiHit ? 1.45 : 0;
+  const dtl = clamp((tgt - SC.tilt) * dt * (mouse.down ? 1.8 : 5), -0.05, 0.05);
+  const x0 = SC.x, y0 = SC.y;
+  SC.x += mx; SC.y += my; SC.tilt += dtl;
+  // dip the scoop into the supply bowl to refill it
+  const inBowl = SC.tilt < 0.25 && SC.x > SUPPLY.x - SUPPLY.w / 2 + 20 && SC.x < SUPPLY.x + SUPPLY.w / 2 - 20 && SC.y > BENCH - 110;
+  if (inBowl && !SC.dipped) { fillScoop(false); SC.dipped = true; }
+  if (!inBowl && SC.y < BENCH - 140) SC.dipped = false;
+  const x1 = SC.x, y1 = SC.y, t1 = SC.tilt;
+  markInScoop();
+  simulate(f => { SC.x = lerp(x0, x1, f); SC.y = lerp(y0, y1, f); SC.tilt = lerp(t0, t1, f); scoopSegs(); });
+  // fine powder kicks up dust where the stream lands
+  for (let k = 0; k < 24 && NP; k++) {
+    const i = (Math.random() * NP) | 0; const vy = (PY[i] - OY[i]) / HSUB;
+    if (vy > 200 && inTube(i) && Math.random() < 0.25 * (G.q.fine || 0.5)) puff(PX[i], T.top - 4, 1, 25, 2.5);
+  }
+  let flying = 0; markInScoop();
+  for (let i = 0; i < NP; i++) if (!PIN[i] && !inTube(i) && PY[i] < BENCH - 6 && (PY[i] - OY[i]) / HSUB > 40) flying++;
+  T.flying = flying;
+  setLoop(pourN, clamp(flying / 120, 0, 0.35), 3000 + flying * 4);
+}
+function pourStats() { let n = 0; for (let i = 0; i < NP; i++) if (PT[i] === POW && inTube(i)) n++; return n; }
+function drawFunnel() {
+  ctx.lineCap = 'round';
+  ctx.fillStyle = 'rgba(200,210,220,0.07)';
+  ctx.beginPath(); ctx.moveTo(FUN[0][0].x, FUN[0][0].y); ctx.lineTo(FUN[0][1].x, FUN[0][1].y); ctx.lineTo(FUN[2][1].x, FUN[2][1].y); ctx.lineTo(FUN[2][0].x, FUN[2][0].y); ctx.fill();
+  for (const [a, b] of FUN) { ctx.strokeStyle = '#b8bec6'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+  ctx.fillStyle = '#d6dbe0'; ctx.fillRect(FUN[0][0].x - 6, FUN[0][0].y - 3, FUN[2][0].x - FUN[0][0].x + 12, 4);
+  ctx.lineCap = 'butt';
+}
+function drawSupply() {
+  const s = SUPPLY, f = s.reserve / s.max, x0 = s.x - s.w / 2;
+  ctx.fillStyle = '#5b5650'; ctx.beginPath(); ctx.moveTo(x0, BENCH - 56); ctx.lineTo(x0 + s.w, BENCH - 56); ctx.lineTo(x0 + s.w - 22, BENCH); ctx.lineTo(x0 + 22, BENCH); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#2c2926'; ctx.beginPath(); ctx.ellipse(s.x, BENCH - 56, s.w / 2, 10, 0, 0, 7); ctx.fill();
+  if (f > 0) {
+    const hh = 4 + f * 26; ctx.save(); ctx.beginPath(); ctx.ellipse(s.x, BENCH - 56, s.w / 2 - 4, 9, 0, 0, 7); ctx.rect(x0, BENCH - 56 - hh - 4, s.w, hh + 4); ctx.clip();
+    for (let k = 0; k < 260; k++) { const a = (k * 137.5) % 360 / 57.3, rr2 = Math.sqrt((k % 97) / 97); const x = s.x + Math.cos(a) * rr2 * (s.w / 2 - 8), y = BENCH - 56 - hh * (1 - rr2 * rr2) * (0.6 + 0.4 * Math.abs(Math.sin(a))) + 4; ctx.drawImage(POWS[3 + (k % 4)], x - 3.5, y - 3.5, 7, 7); }
+    ctx.restore();
+  }
+  ctx.fillStyle = '#8b857c'; rr(x0 - 4, BENCH - 60, s.w + 8, 8, 4); ctx.fill();
+  text('POWDER', s.x, BENCH - 22, 12, '#e8e2d6', 'center', 800);
+  text('dip scoop here', s.x, BENCH - 8, 10, 'rgba(255,240,220,0.6)', 'center', 600);
+}
+function scoopPath() { ctx.beginPath(); SCOOP_LOCAL.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); }
+function drawScoopBack() {
+  ctx.save(); ctx.translate(SC.x, SC.y); ctx.rotate(SC.tilt);
+  ctx.fillStyle = '#6b4a2e'; rr(-160, -6, 100, 12, 6); ctx.fill(); ctx.fillStyle = '#8a6440'; ctx.fillRect(-156, -4, 92, 3);
+  scoopPath(); const g = ctx.createLinearGradient(0, -22, 0, 22); g.addColorStop(0, '#59606a'); g.addColorStop(1, '#2e3238'); ctx.fillStyle = g; ctx.fill();
+  ctx.restore();
+}
+function drawScoopFront() {
+  ctx.save(); ctx.translate(SC.x, SC.y); ctx.rotate(SC.tilt);
+  ctx.beginPath(); SCOOP_LOCAL.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.strokeStyle = '#c9ced4'; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.restore();
+}
+
+/* ---------------- TAMP (rammer shared with seal) ---------------- */
+const RM = { y: 0, grip: 0, holding: false, contact: false, last: 0, lastT: 0 };
+const DANGER = 2600;
+function initRammer(y) { RM.y = y; RM.holding = false; RM.contact = false; RM.last = 0; }
+function strikeBed(v, surf, type) {
+  // an impact sends a compaction wave down the column, decaying with depth
+  const lam = (type === POW ? 26 : 16) + v / 18, amt = clamp(v / 1700, 0.04, 1.3) * (type === POW ? 0.55 : 0.7);
+  const shock = clamp(v / 2500, 0, 1) * 0.5;
+  for (let i = 0; i < NP; i++) {
+    if (PT[i] !== type || PF[i] || !inTube(i)) continue;
+    const d = Math.max(0, PY[i] - surf), k = Math.exp(-d / lam);
+    PL[i] = Math.max(0, PL[i] - amt * k * rand(0.6, 1.3));
+    OY[i] -= shock * k; OX[i] += rand(-0.15, 0.15) * k; // jolt: grains shift and resettle
+  }
+}
+function rammerUpdate(dt, canGrab, type) {
+  if (mouse.clicked && canGrab && !G.uiHit) { RM.holding = true; RM.grip = RM.y - mouse.y; }
+  if (!mouse.down) RM.holding = false;
+  let surf = bedTop(type);
+  if (type === CLAY && T.paperYs) { const pt = Math.min(...T.paperYs); surf = surf == null ? pt : Math.min(surf, pt); }
+  if (surf == null) surf = T.plugTop;
+  let want = RM.holding ? clamp(mouse.y + RM.grip, T.top - 330, BENCH) : RM.y;
+  if (!RM.holding && RM.y > T.top - 30) want = Math.min(surf, RM.y + 240 * dt); // a resting rammer settles onto the bed
+  const v = (want - RM.y) / dt;
+  if (want > surf - 1) {
+    if (!RM.contact && v > 60) {
+      RM.last = v; RM.lastT = G.t;
+      if (v > DANGER && type === POW) { accident(); return; }
+      strikeBed(v, surf, type);
+      sfx.thunk(v); G.shake = Math.max(G.shake, clamp(v / 400, 0.5, 6));
+      const n = Math.min(26, (v / 70) | 0);
+      for (let k = 0; k < n; k++) { const side = Math.random() < 0.5 ? -1 : 1; puff(T.cx + side * (T.iw / 2 - 1), T.top - 2, 1, 20 + v * 0.05, type === POW ? 3 : 2); }
+      if (type === POW && v > 1700) for (let k = 0; k < 5; k++) addFx({ type: 'spark', x: T.cx + rand(-T.iw / 2, T.iw / 2), y: surf, vx: rand(-200, 200), vy: -rand(50, 250), life: 0.25, max: 0.25, size: 1.5, color: '#ffd27a', g: 600 });
+    }
+    RM.contact = true;
+    // steady pressure also squeezes a little air out, slowly
+    if (RM.holding && want > surf + 3) strikeBed(140 * dt * 8, surf, type);
+    RM.y = Math.min(want, surf + 0.8);
+  } else {
+    if (want < surf - 3) RM.contact = false;
+    RM.y = want;
+  }
+  if (RM.holding && RM.y < want) RM.grip = RM.y - mouse.y;
+}
+function drawRammer() {
+  const w = T.iw - 3, x = T.cx - w / 2, y = RM.y, L = 330;
+  const g = ctx.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, '#a06e3c'); g.addColorStop(0.4, '#d39b5c'); g.addColorStop(1, '#8a5c30');
+  ctx.fillStyle = g; ctx.fillRect(x, y - L, w, L);
+  ctx.fillStyle = '#6b4523'; ctx.fillRect(x, y - 3, w, 3);
+  if (RM.contact) { ctx.globalAlpha = 0.5; ctx.drawImage(DUSTS, x, y - 6, w, 7); ctx.globalAlpha = 1; }
+  ctx.fillStyle = '#5a3a1e'; rr(T.cx - w / 2 - 18, y - L - 34, w + 36, 36, 10); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(T.cx - w / 2 - 12, y - L - 30, w + 24, 5);
+  if (!RM.holding) text('grab & strike ↓', T.cx, y - L - 44, 12, 'rgba(255,230,190,0.7)', 'center', 600);
+}
+function initTamp() {
+  BD.funnel = false; BD.scoop = false; BD.rammer = true; BD.paper = false;
+  // keep the charge; spilled powder on the bench stays put; anything else is swept away
+  for (let i = 0; i < NP; i++) { if (inTube(i)) continue; if (PY[i] > BENCH - 30) PF[i] = 1; else DEL[i] = 1; }
+  compactArrays();
+  const st = bedStats(POW); T.lInit = Math.max(0.05, st.l);
+  initRammer(T.top - 60);
+}
+function compQ() { const st = bedStats(POW); return clamp(1 - st.l / T.lInit, 0, 1); }
+function updateTamp(dt) { rammerUpdate(dt, true, POW); if (G.overlay) return; simulate(); }
+
+function accident() {
+  stopLoops();
+  const cx = T.cx, cy = T.top + T.ih * 0.5;
+  T.destroyed = true; G.money -= 15;
+  for (let i = 0; i < NP; i++) { if (!inTube(i)) continue; PF[i] = 0; const a = rand(0, 6.28), s = rand(1, 6); OX[i] = PX[i] - Math.cos(a) * s; OY[i] = PY[i] - Math.sin(a) * s - 3; }
+  BD.rammer = false; BD.paper = false;
+  boomFx(cx, cy, 1.2, T.p.col); sfx.bang(1.2);
+  G.overlay = { type: 'accident' };
+}
+function boomFx(cx, cy, power, col) {
+  G.flash = Math.min(1, 0.55 + power * 0.35); G.shake = 14 + power * 18;
+  addFx({ type: 'ring', x: cx, y: cy, size: 380 * power, life: 0.45, max: 0.45, color: '#fff3d0', drag: 1 });
+  addFx({ type: 'glow', x: cx, y: cy, size: 220 * power, life: 0.35, max: 0.35 });
+  for (let i = 0; i < 160 * power; i++) { const a = rand(0, 6.28), s = rand(200, 1100) * power; addFx({ type: 'spark', x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.15, 0.6), max: 0.6, size: rand(1, 2.5), color: sparkColor(), g: 400, drag: 0.93 }); }
+  for (let i = 0; i < 70 * power; i++) { const a = rand(0, 6.28), s = rand(150, 700) * power; addFx({ type: 'debris', x: cx + rand(-8, 8), y: cy + rand(-30, 30), vx: Math.cos(a) * s, vy: Math.sin(a) * s - 200, life: rand(2, 4), max: 4, size: rand(2, 6), color: [col, '#9b7650', '#c9a77c', '#efe6cc', '#a47a4f'][(Math.random() * 5) | 0], g: 700, drag: 0.97, vr: rand(-20, 20) }); }
+  for (let i = 0; i < 40 * power; i++) { const a = rand(0, 6.28), s = rand(20, 160) * power; addFx({ type: 'smoke', x: cx + rand(-10, 10), y: cy + rand(-20, 20), vx: Math.cos(a) * s, vy: Math.sin(a) * s - 30, life: rand(2, 4.5), max: 4.5, size: rand(14, 30) * power, color: '#bfbab2', g: -12, drag: 0.96 }); }
+}
+
+/* ---------------- SEAL ---------------- */
+const SL = { sub: 'paper', hold: null, paperY: 0, anim: false, paperDone: false, lumps: 0 };
+const BUCKET = { x: 250, y: 560, w: 110, h: 80 }, DISC = { x: 960, y: 626 }, SPOOL = { x: 1010, y: 586, r: 38 };
+function initSeal() {
+  Object.assign(SL, { sub: 'paper', hold: null, anim: false, paperDone: false, lumps: 0 });
+  // the tamped charge is now a firm cake
+  for (let i = 0; i < NP; i++) PF[i] = 1;
+  BD.rammer = true; BD.paper = false;
+  initRammer(T.top - 140);
+}
+function overOpening() { return Math.abs(mouse.x - T.cx) < T.iw / 2 + 36 && mouse.y < T.top + 30 && mouse.y > T.top - 220; }
+function placePaper() {
+  const n = 13, ys = [];
+  for (let k = 0; k < n; k++) {
+    const xa = T.x0 + (k - 0.7) * T.iw / (n - 1), xb = T.x0 + (k + 0.7) * T.iw / (n - 1); let top = T.plugTop;
+    for (let i = 0; i < NP; i++) if (PT[i] === POW && PX[i] > xa && PX[i] < xb && PY[i] > T.top - 2) top = Math.min(top, PY[i] - PR);
+    ys.push(top - 1.2);
+  }
+  // a stiff paper disc bridges small dips: smooth it
+  for (let p = 0; p < 2; p++) for (let k = 1; k < n - 1; k++) ys[k] = Math.min(ys[k], (ys[k - 1] + ys[k + 1]) / 2 + 1);
+  T.paperYs = ys; BD.paper = true;
+}
+function updateSeal(dt) {
+  const inBucket = mouse.x > BUCKET.x && mouse.x < BUCKET.x + BUCKET.w && mouse.y > BUCKET.y - 20 && mouse.y < BUCKET.y + BUCKET.h;
+  if (mouse.clicked && !G.uiHit && !SL.hold && !SL.anim) {
+    if (SL.sub === 'paper' && dist(mouse.x, mouse.y, DISC.x, DISC.y) < 50) { SL.hold = 'paper'; sfx.click(); }
+    else if (SL.sub !== 'paper' && inBucket) { SL.hold = 'clay'; sfx.squish(); }
+  }
+  if (SL.hold && mouse.released) {
+    if (SL.hold === 'paper') { if (overOpening()) { SL.anim = true; SL.paperY = T.top - 6; SL.pvy = 0; } }
+    else if (SL.hold === 'clay' && overOpening()) {
+      // a lump is a cohesive blob of clay grains; it squeezes into the tube under its own weight
+      // an oblong lump, rolled to fit the bore
+      const R = T.iw / 2 - CR - 1.5, RY = Math.max(R * 1.25, 20), cy = Math.min(mouse.y, T.top - RY - 6), sp = CR * 2 * (1 + LF * 0.92); let row = 0;
+      for (let y = -RY; y <= RY; y += sp * 0.866, row++) for (let x = -R + (row & 1) * sp / 2; x <= R; x += sp) {
+        if ((x * x) / (R * R) + (y * y) / (RY * RY) > 1) continue; addP(T.cx + x, cy + y, CLAY, 0.92, 0, 60);
+      }
+      SL.lumps++; sfx.squish();
+    }
+    SL.hold = null;
+  }
+  if (SL.anim) {
+    // the disc flutters down the tube
+    SL.pvy = Math.min(SL.pvy + 900 * dt, 260); SL.paperY += SL.pvy * dt;
+    const surf = bedTop(POW) || T.plugTop;
+    if (SL.paperY >= surf - 1) { placePaper(); SL.anim = false; SL.paperDone = true; SL.sub = 'clay'; sfx.rustle(); puff(T.cx, T.top - 4, 5, 20, 2.5); }
+  }
+  if (SL.sub !== 'paper') rammerUpdate(dt, !SL.hold && !inBucket, CLAY);
+  if (G.overlay) return;
+  simulate();
+}
+function sealQ() {
+  const st = bedStats(CLAY); const amt = clamp(st.n / T.clayTarget, 0, 1);
+  const comp = clamp(1 - st.l / 0.75, 0, 1);
+  return amt * (0.3 + 0.7 * comp) * (SL.paperDone ? 1 : 0.85);
+}
+function drawBucket() {
+  const b = BUCKET;
+  ctx.fillStyle = '#556b7a'; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x + b.w, b.y); ctx.lineTo(b.x + b.w - 10, BENCH); ctx.lineTo(b.x + 10, BENCH); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#6f8899'; ctx.fillRect(b.x - 4, b.y - 4, b.w + 8, 8);
+  for (let k = 0; k < 40; k++) { const a = k * 2.4, r = Math.sqrt(k / 40) * (b.w / 2 - 8); ctx.drawImage(CLAYS[k % 4], b.x + b.w / 2 + Math.cos(a) * r - 6, b.y - 6 - (1 - r / (b.w / 2)) * 10 + Math.sin(a) * 2 - 6, 12, 12); }
+  text('CLAY', b.x + b.w / 2, b.y + 44, 14, '#dfe8ee', 'center', 800);
+}
+function drawDisc(x, y) { ctx.fillStyle = '#e3d3a8'; ctx.beginPath(); ctx.ellipse(x, y, T.iw / 2 + 4, 5, 0, 0, 7); ctx.fill(); ctx.strokeStyle = '#a89566'; ctx.lineWidth = 1; ctx.stroke(); }
+function drawClayLump(x, y) {
+  const R = T.iw / 2 - 2;
+  for (let k = 0; k < 30; k++) { const a = k * 2.4, r = Math.sqrt(k / 30) * R; ctx.drawImage(CLAYS[k % 4], x + Math.cos(a) * r - 7, y + Math.sin(a) * r - 7, 14, 14); }
+}
+
+/* ---------------- WICK ---------------- */
+const WK = { sub: 'awl', hx: null, reached: false, drilling: false, awlY: 0, rope: null, holding: false, installed: false, insN: 0, tipY: 0, ins: false };
+function initWick() {
+  Object.assign(WK, { sub: 'awl', hx: null, reached: false, drilling: false, awlY: 0, rope: null, holding: false, installed: false, insN: 0, tipY: 0, ins: false });
+  for (let i = 0; i < NP; i++) PF[i] = 1; // the packed plug has set
+  BD.rammer = false;
+}
+function holeBottom() { return paperY(WK.hx); }
+function makeRope(x, y) { const seg = 7, N = Math.ceil((holeBottom() - T.top) / seg) + 20, pts = []; for (let i = 0; i < N; i++) pts.push({ x: x + i * 0.3, y: y + i * seg, px: x + i * 0.3, py: y + i * seg }); return { pts, N, seg, pin: new Array(N).fill(null) }; }
+function ropeStep(rp, dt) {
+  const P = rp.pts, N = rp.N, s = rp.seg, gg = 900 * dt * dt;
+  for (let i = 0; i < N; i++) { const p = P[i]; if (rp.pin[i]) continue; const vx = (p.x - p.px) * 0.985, vy = (p.y - p.py) * 0.985; p.px = p.x; p.py = p.y; p.x += vx; p.y += vy + gg; }
+  const ol = T.x0 - T.wall, oR = T.x0 + T.iw + T.wall;
+  const cons = (a, b, L, ia, ib, minOnly, k) => {
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-6; if (minOnly && d >= L) return;
+    const diff = (d - L) / d * k, pa = rp.pin[ia], pb = rp.pin[ib];
+    if (pa && pb) return; if (pa) { b.x -= dx * diff; b.y -= dy * diff; } else if (pb) { a.x += dx * diff; a.y += dy * diff; }
+    else { a.x += dx * diff * 0.5; a.y += dy * diff * 0.5; b.x -= dx * diff * 0.5; b.y -= dy * diff * 0.5; }
+  };
+  for (let it = 0; it < 12; it++) {
+    for (let i = 0; i < N; i++) if (rp.pin[i]) { P[i].x = rp.pin[i].x; P[i].y = rp.pin[i].y; P[i].px = P[i].x; P[i].py = P[i].y; }
+    for (let i = 0; i < N - 1; i++) cons(P[i], P[i + 1], s, i, i + 1, false, 1);
+    for (let i = 0; i < N - 2; i++) cons(P[i], P[i + 2], s * 1.92, i, i + 2, true, 0.35);
+    for (let i = 0; i < N; i++) {
+      const p = P[i]; if (rp.pin[i]) continue;
+      if (p.y > BENCH - 2) { p.y = BENCH - 2; p.px = lerp(p.px, p.x, 0.6); }
+      if (T && !T.destroyed && p.x > ol - 1 && p.x < oR + 1 && p.y > T.top - 2) {
+        if (p.py <= T.top + 1) { p.y = T.top - 2; p.px = lerp(p.px, p.x, 0.3); } else p.x = p.x < T.cx ? ol - 1 : oR + 1;
+      }
+    }
+  }
+}
+function updateWick(dt) {
+  if (WK.sub === 'awl') {
+    if (mouse.clicked && !G.uiHit && mouse.x > T.x0 - 8 && mouse.x < T.x0 + T.iw + 8 && mouse.y < T.top + 140 && mouse.y > T.top - 120) {
+      WK.drilling = true; if (WK.hx == null) WK.hx = clamp(mouse.x, T.x0 + 3, T.x0 + T.iw - 3);
+    }
+    if (!mouse.down) WK.drilling = false;
+    if (WK.drilling) {
+      const hb = holeBottom(); let ty = clamp(mouse.y, T.top - 60, hb);
+      let removed = 0;
+      // the awl shoulders clay grains aside / out of the hole
+      for (let i = 0; i < NP; i++) {
+        if (PT[i] !== CLAY || DEL[i]) continue;
+        if (Math.abs(PX[i] - WK.hx) < 3.4 && PY[i] < ty + CR) {
+          DEL[i] = 1; removed++;
+          if (Math.random() < 0.6) addFx({ type: 'crumb', x: WK.hx + rand(-3, 3), y: PY[i], vx: rand(-90, 90), vy: -rand(80, 240), life: 1.4, max: 1.4, size: rand(2, 3.5), color: '#a47a4f', g: 900, drag: 0.99 });
+        } else if (Math.abs(PX[i] - WK.hx) < 5.5 && PY[i] < ty) { PX[i] += Math.sign(PX[i] - WK.hx) * 0.6; }
+      }
+      if (removed) { compactArrays(); sfx.scrape(); }
+      if (ty >= hb - 0.5 && !WK.reached) { WK.reached = true; T.paperHole = WK.hx; sfx.snap(); }
+      WK.awlY = ty;
+    }
+    if (WK.reached && !mouse.down) WK.sub = 'fuse';
+  } else {
+    const hx = WK.hx, hb = holeBottom(), ol = T.x0 - T.wall, oR = T.x0 + T.iw + T.wall;
+    if (!WK.rope && mouse.clicked && !G.uiHit && dist(mouse.x, mouse.y, SPOOL.x, SPOOL.y) < SPOOL.r + 12) { WK.rope = makeRope(mouse.x, mouse.y); WK.holding = true; sfx.click(); }
+    const rp = WK.rope;
+    if (rp && !WK.installed && WK.holding) {
+      let tx = mouse.x, ty = mouse.y, ins = false;
+      if (Math.abs(mouse.x - hx) < 10 && mouse.y > T.top - 16) { ins = true; tx = hx; ty = clamp(mouse.y, T.top - 16, hb); }
+      else if (mouse.y > T.top - 4 && mouse.x > ol - 4 && mouse.x < oR + 4) ty = T.top - 4;
+      ty = Math.min(ty, BENCH - 2);
+      rp.pin.fill(null); rp.pin[0] = { x: tx, y: ty };
+      if (ins) for (let i = 1; i < rp.N; i++) { const y = ty - i * rp.seg; if (y > T.top) rp.pin[i] = { x: hx, y }; else break; }
+      WK.tipY = ty; WK.ins = ins;
+      if (mouse.released || !mouse.down) {
+        WK.holding = false;
+        if (ins && ty >= hb - 3) { WK.installed = true; WK.insN = rp.pin.filter(Boolean).length; sfx.snap(); for (let k = 0; k < 6; k++) addFx({ type: 'crumb', x: hx, y: T.top, vx: rand(-60, 60), vy: -rand(40, 140), life: 1, max: 1, size: 2.5, color: '#a47a4f', g: 900 }); }
+        else WK.rope = null;
+      }
+    }
+    if (rp) ropeStep(rp, dt);
+  }
+}
+function drawAwl(x, y) {
+  ctx.fillStyle = '#c9ced4'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 2.5, y - 14); ctx.lineTo(x - 2.5, y - 110); ctx.lineTo(x + 2.5, y - 110); ctx.lineTo(x + 2.5, y - 14); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#b07a44'; rr(x - 11, y - 190, 22, 84, 10); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x - 6, y - 184, 4, 72);
+  ctx.fillStyle = '#7d848c'; ctx.fillRect(x - 9, y - 112, 18, 8);
+}
+function drawSpool() {
+  const s = SPOOL;
+  ctx.fillStyle = '#6b4a2e'; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill();
+  ctx.fillStyle = '#3f6b3a'; ctx.beginPath(); ctx.arc(s.x, s.y, s.r - 6, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#2d4f29'; ctx.lineWidth = 1.5; for (let r = 10; r < s.r - 6; r += 4) { ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 7); ctx.stroke(); }
+  ctx.fillStyle = '#4a321e'; ctx.beginPath(); ctx.arc(s.x, s.y, 8, 0, 7); ctx.fill();
+  ctx.fillRect(s.x - 6, s.y + s.r - 4, 12, BENCH - s.y - s.r + 4);
+  text('FUSE', s.x, s.y - s.r - 8, 12, '#d6e8cf', 'center', 800);
+}
+function drawRope(rp, from = 0, to = null) {
+  const P = rp.pts; to = to == null ? rp.N - 1 : to; if (to - from < 1) return;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#2f5a2b'; ctx.lineWidth = 4.5; ctx.beginPath(); ctx.moveTo(P[from].x, P[from].y);
+  for (let i = from + 1; i <= to; i++) ctx.lineTo(P[i].x, P[i].y); ctx.stroke();
+  ctx.strokeStyle = '#6fa65f'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(P[from].x - 1, P[from].y);
+  for (let i = from + 1; i <= to; i++) ctx.lineTo(P[i].x - 1, P[i].y); ctx.stroke();
+  ctx.lineCap = 'butt';
+}
+
+/* ---------------- TEST ---------------- */
+const TS = { lit: false, burn: 0, timer: -1, boomed: false, endT: 0, outcome: '', db: 0, pay: 0, tooClose: false, lighterOn: false };
+function initTest() { Object.assign(TS, { lit: false, burn: 0, timer: -1, boomed: false, endT: 0, outcome: '', db: 0, pay: 0, tooClose: false }); NP = 0; }
+function updateTest(dt) {
+  const rp = WK.rope; if (rp && !T.destroyed) ropeStep(rp, dt);
+  const fl = { x: mouse.x + 2, y: mouse.y - 40 };
+  const on = mouse.down && !G.overlay && !G.uiHit;
+  if (mouse.clicked && !G.overlay) sfx.flick();
+  TS.lighterOn = on;
+  if (on) {
+    if (Math.random() < 0.8) addFx({ type: 'flame', x: fl.x + rand(-2, 2), y: fl.y + rand(-2, 2), vx: rand(-8, 8), vy: -rand(40, 90), life: 0.3, max: 0.3, size: rand(4, 7), color: Math.random() < 0.5 ? '#ff9a3c' : '#ffd36b' });
+    const tail = rp.pts[rp.N - 1];
+    if (!TS.lit && dist(fl.x, fl.y, tail.x, tail.y) < 20) { TS.lit = true; TS.burn = rp.N - 1; sfx.flick(); }
+  }
+  if (TS.lit && !TS.boomed) {
+    const rate = rand(3, 6.5);
+    if (TS.timer < 0) TS.burn -= rate * dt;
+    const bi = Math.max(0, Math.floor(TS.burn)), bp = rp.pts[bi];
+    setLoop(fuseN, 0.25, rand(2000, 3500));
+    for (let k = 0; k < 3; k++) addFx({ type: 'spark', x: bp.x, y: bp.y, vx: rand(-160, 160), vy: rand(-220, 40), life: rand(0.1, 0.35), max: 0.35, size: rand(0.8, 1.6), color: sparkColor(), g: 500, drag: 0.95 });
+    if (Math.random() < 0.3) addFx({ type: 'smoke', x: bp.x, y: bp.y, vx: rand(-10, 10), vy: -rand(20, 50), life: 1.6, max: 1.6, size: rand(3, 6), color: '#9a958d', g: -10, drag: 0.97 });
+    if (Math.random() < 0.15) addFx({ type: 'ash', x: bp.x, y: bp.y, vx: rand(-20, 20), vy: 0, life: 2, max: 2, size: 2, color: '#555', g: 300 });
+    if (TS.burn <= WK.insN - 1 && TS.timer < 0) TS.timer = 0.6;
+    if (TS.timer >= 0) { TS.timer -= dt; if (TS.timer <= 0) detonate(); }
+  }
+  if (TS.boomed) { TS.endT += dt; if (TS.endT > 2.6 && !G.overlay) G.overlay = { type: 'result' }; }
+}
+function detonate() {
+  TS.boomed = true; setLoop(fuseN, 0);
+  const q = G.q, p = G.prod, cx = T.cx, cy = T.top + T.ih * 0.55;
+  if (q.total < 0.3) {
+    TS.outcome = 'dud';
+    for (let i = 0; i < 18; i++) addFx({ type: 'smoke', x: cx, y: T.top, vx: rand(-15, 15), vy: -rand(20, 60), life: 3, max: 3, size: rand(6, 12), color: '#8f8a83', g: -10, drag: 0.97 });
+    tone({ f: 90, f2: 60, dur: 0.15, vol: 0.2 });
+  } else if (q.seal < 0.4) {
+    TS.outcome = 'blowout'; T.burnt = true; sfx.pop(); G.shake = 6; G.flash = 0.25;
+    for (let i = 0; i < 160; i++) addFx({ type: 'spark', x: cx + rand(-4, 4), y: T.top, vx: rand(-80, 80), vy: -rand(300, 900), life: rand(0.3, 0.9), max: 0.9, size: rand(1, 2.2), color: sparkColor(), g: 600, drag: 0.96 });
+    for (let i = 0; i < 20; i++) addFx({ type: 'smoke', x: cx, y: T.top - rand(0, 80), vx: rand(-20, 20), vy: -rand(30, 90), life: 3, max: 3, size: rand(8, 16), color: '#a29d95', g: -12, drag: 0.97 });
+  } else {
+    TS.outcome = 'bang';
+    const power = p.power * (0.45 + 0.55 * q.total);
+    T.destroyed = true; boomFx(cx, cy, power, p.col); sfx.bang(power);
+    TS.db = Math.round(p.db - (1 - q.total) * 14 + rand(-1, 1));
+  }
+  const dm = dist(mouse.x, mouse.y, cx, cy);
+  TS.tooClose = TS.outcome !== 'dud' && dm < 170;
+  if (TS.tooClose) setTimeout(() => sfx.ring(), 200);
+  TS.pay = TS.outcome === 'bang' ? Math.round(p.price * (0.35 + 0.95 * q.total)) + (q.total > 0.9 ? 4 : 0) : 0;
+  if (TS.tooClose) TS.pay -= 3;
+  G.money += TS.pay; G.made++; if (TS.outcome === 'bang') G.best = Math.max(G.best, TS.db);
+}
+function drawTubeClosed() {
+  const { x0, iw, top, wall, p, cx } = T; const ol = x0 - wall, w = iw + wall * 2, Ht = BENCH - top;
+  const g = ctx.createLinearGradient(ol, 0, ol + w, 0); g.addColorStop(0, shade(p.col, -30)); g.addColorStop(0.35, shade(p.col, 25)); g.addColorStop(1, shade(p.col, -45));
+  ctx.fillStyle = g; ctx.fillRect(ol, top, w, Ht);
+  ctx.fillStyle = p.col2; for (let y = top + 12; y < BENCH - 8; y += 40) ctx.fillRect(ol, y, w, 8);
+  ctx.save(); ctx.translate(cx + 3, top + Ht / 2); ctx.rotate(-Math.PI / 2);
+  text(p.name.toUpperCase(), 0, 0, Math.min(18, iw * 0.5), '#fff', 'center', 900); ctx.restore();
+  ctx.fillStyle = T.burnt ? '#2a2520' : '#c9a77c'; ctx.beginPath(); ctx.ellipse(cx, top, w / 2, 4, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(cx, BENCH + 2, w / 2 + 12, 4, 0, 0, 7); ctx.fill();
+}
+function drawLighter() {
+  const x = mouse.x, y = mouse.y;
+  ctx.fillStyle = '#c0392b'; rr(x - 13, y - 8, 26, 56, 6); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(x - 9, y - 4, 5, 46);
+  ctx.fillStyle = '#9aa0a6'; ctx.fillRect(x - 13, y - 24, 26, 16);
+  ctx.fillStyle = '#555'; ctx.fillRect(x - 7, y - 22, 14, 10);
+  if (TS.lighterOn) {
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(x + 2, y - 40, 0, x + 2, y - 40, 60); g.addColorStop(0, 'rgba(255,200,100,0.35)'); g.addColorStop(1, 'rgba(255,120,30,0)');
+    ctx.fillStyle = g; ctx.fillRect(x - 60, y - 100, 124, 120);
+    ctx.fillStyle = '#ffd36b'; ctx.beginPath(); ctx.ellipse(x + 2, y - 36, 5, 12, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#7fb0ff'; ctx.beginPath(); ctx.ellipse(x + 2, y - 28, 3, 4, 0, 0, 7); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+}
+
+/* =========================================================
+   FLOW
+   ========================================================= */
+function startOrder(p) {
+  G.prod = p; G.q = {}; G.overlay = null; T = null; fx = []; NP = 0;
+  G.money -= Math.round(p.price * 0.25);
+  goStage('grind');
+}
+function goStage(s) {
+  G.stage = s; stopLoops();
+  if (s === 'grind') initGrind(); else if (s === 'pour') initPour(); else if (s === 'tamp') initTamp();
+  else if (s === 'seal') initSeal(); else if (s === 'wick') initWick(); else if (s === 'test') initTest();
+}
+function canNext() {
+  const s = G.stage;
+  if (s === 'grind') return GR.chunks.length === 0 && GR.fine >= 0.55;
+  if (s === 'pour') return pourStats() >= T.target * 0.5 && T.flying < 15;
+  if (s === 'tamp') return compQ() >= 0.3;
+  if (s === 'seal') { const st = bedStats(CLAY); return SL.paperDone && st.n >= T.clayTarget * 0.5 && bedStats(CLAY, false).n - st.n < 10; }
+  if (s === 'wick') return WK.installed;
+  return false;
+}
+function nextStage() {
+  const s = G.stage, q = G.q; sfx.click();
+  if (s === 'grind') { q.fine = GR.fine; q.grind = clamp((GR.fine - 0.35) / 0.55, 0, 1); GR = null; goStage('pour'); }
+  else if (s === 'pour') { const r = pourStats() / T.target; q.fillRatio = r; q.fill = clamp(1 - Math.abs(r - 1) * 3, 0, 1); goStage('tamp'); }
+  else if (s === 'tamp') { q.comp = compQ(); goStage('seal'); }
+  else if (s === 'seal') { q.seal = sealQ(); goStage('wick'); }
+  else if (s === 'wick') {
+    q.wick = clamp(1 - Math.abs(WK.hx - T.cx) / (T.iw / 2) * 0.6, 0, 1);
+    q.total = 0.2 * q.grind + 0.2 * q.fill + 0.25 * q.comp + 0.2 * q.seal + 0.15 * q.wick;
+    goStage('test');
+  }
+}
+
+/* ---------------- HUD & panels ---------------- */
+const HINTS = {
+  grind: 'Hold the mouse and work the pestle — pin chunks against the stone to crack them, then grind the grit fine.',
+  pour: 'Dip the scoop into the powder bowl, carry it over the funnel and hold to tip it. Fill to the green band.',
+  tamp: 'Grab the rammer and strike down — each blow drives air out of the charge. Firm, never slam!',
+  seal_paper: 'Drag a paper disc from the stack and drop it into the tube opening.',
+  seal_clay: 'Click the clay bucket, drop lumps into the tube, then ram the clay into a tight plug.',
+  wick_awl: 'Press the awl into the clay plug and push down until it pierces the paper disc.',
+  wick_fuse: 'Grab the fuse from the spool and push its end all the way down the hole.',
+  test: 'Hold the mouse to light the lighter, touch the fuse tip… then get the cursor well away!',
+};
+function drawHUD() {
+  ctx.fillStyle = 'rgba(12,8,6,0.85)'; ctx.fillRect(0, 0, W, 56); ctx.fillStyle = 'rgba(255,200,120,0.15)'; ctx.fillRect(0, 56, W, 1);
+  text('FLASH WORKSHOP', 24, 35, 18, '#f2c14e', 'left', 900);
+  if (G.prod) text(G.prod.name, 210, 35, 15, '#e8d6b6', 'left', 700);
+  const idx = STAGES.indexOf(G.stage);
+  let x = 380;
+  STAGES.forEach((s, i) => {
+    const w = 92, done = i < idx, cur = i === idx;
+    ctx.fillStyle = cur ? '#f2b631' : done ? 'rgba(111,208,140,0.25)' : 'rgba(255,255,255,0.06)'; rr(x, 14, w, 28, 14); ctx.fill();
+    text((done ? '✓ ' : (i + 1) + '  ') + LABEL[s], x + w / 2, 33, 13, cur ? '#2a1a0a' : done ? '#9fe0b2' : '#9a8b78', 'center', 800);
+    x += w + 8;
+  });
+  text('$' + G.money, W - 24, 36, 20, G.money < 0 ? '#e0644a' : '#9fe0b2', 'right', 900);
+  let hk = G.stage; if (G.stage === 'seal') hk = SL.sub === 'paper' ? 'seal_paper' : 'seal_clay'; if (G.stage === 'wick') hk = WK.sub === 'awl' ? 'wick_awl' : 'wick_fuse';
+  if (HINTS[hk]) { ctx.font = '600 15px system-ui'; const tw = ctx.measureText(HINTS[hk]).width + 36; ctx.fillStyle = 'rgba(12,8,6,0.7)'; rr(640 - tw / 2, 66, tw, 30, 15); ctx.fill(); text(HINTS[hk], 640, 86, 15, '#f3e4c8', 'center', 600); }
+}
+function strikeMeter(x, y, w) {
+  const age = G.t - RM.lastT, lv = age < 2.5 ? RM.last : 0;
+  meter(x, y, w, 'Last strike force', lv, { max: 3200, danger: DANGER, zone: [600, 2000], right: lv ? (lv > DANGER ? 'DANGER' : lv > 2000 ? 'hard' : lv > 600 ? 'good' : 'soft') : '—', color: lv > 2000 ? '#e0644a' : lv > 600 ? '#6fd08c' : '#f2c14e' });
+}
+function drawSidePanel() {
+  const x = 36, y = 112, w = 250; const s = G.stage;
+  if (s === 'grind') {
+    panel(x, y, w, 120);
+    text('Mortar', x + 16, y + 26, 15, '#f2c14e', 'left', 800);
+    meter(x + 16, y + 50, w - 32, 'Fineness', GR.fine, { right: Math.round(GR.fine * 100) + '%', zone: [0.75, 1], good: 0.75, ok: 0.55 });
+    text(GR.chunks.length ? `${GR.chunks.length} chunks left to crush` : 'All chunks crushed ✓', x + 16, y + 96, 13, GR.chunks.length ? '#cdb894' : '#9fe0b2');
+  } else if (s === 'pour') {
+    panel(x, y, w, 150);
+    text('Charge', x + 16, y + 26, 15, '#f2c14e', 'left', 800);
+    const n = pourStats(), r = n / T.target;
+    meter(x + 16, y + 50, w - 32, 'Fill vs. target', r, { max: 1.5, zone: [0.92, 1.08], right: Math.round(r * 100) + '%', ghost: (n + T.flying) / T.target, color: Math.abs(r - 1) < 0.08 ? '#6fd08c' : r > 1.08 ? '#e0644a' : '#f2c14e', marker: 1 });
+    meter(x + 16, y + 92, w - 32, 'Powder bowl', SUPPLY.reserve / SUPPLY.max, { right: Math.round(SUPPLY.reserve / SUPPLY.max * 100) + '%', color: '#9da1a8' });
+    let spill = 0; for (let i = 0; i < NP; i++) if (PY[i] > BENCH - 20 && !inTube(i) && !PIN[i]) spill++;
+    text(`Spilled: ${spill} grains`, x + 16, y + 136, 13, spill > T.target * 0.1 ? '#e0a04a' : '#cdb894');
+  } else if (s === 'tamp' || (s === 'seal' && SL.sub !== 'paper')) {
+    panel(x, y, w, 170);
+    if (s === 'tamp') {
+      text('Compaction', x + 16, y + 26, 15, '#f2c14e', 'left', 800);
+      const c = compQ();
+      meter(x + 16, y + 50, w - 32, 'Charge density', c, { right: Math.round(c * 100) + '%', zone: [0.85, 1], good: 0.85, ok: 0.5 });
+    } else {
+      text('Clay plug', x + 16, y + 26, 15, '#f2c14e', 'left', 800);
+      const st = bedStats(CLAY), amt = st.n / T.clayTarget, comp = clamp(1 - st.l / 0.75, 0, 1);
+      meter(x + 16, y + 50, w - 32, 'Thickness', amt, { max: 1.4, zone: [1, 1.4], right: Math.round(amt * 100) + '%', good: 1, ok: 0.6 });
+      meter(x + 16, y + 90, w - 32, 'Packed', comp, { right: Math.round(comp * 100) + '%', good: 0.8, ok: 0.5 });
+    }
+    strikeMeter(x + 16, y + 130, w - 32);
+  } else if (s === 'wick') {
+    panel(x, y, w, 96);
+    text('Fuse', x + 16, y + 26, 15, '#f2c14e', 'left', 800);
+    text(WK.sub === 'awl' ? (WK.reached ? 'Hole reaches charge ✓' : 'Punch a hole through the plug') : WK.installed ? 'Fuse seated ✓' : 'Insert fuse to the bottom', x + 16, y + 54, 13, '#cdb894');
+    if (WK.hx != null) { const cen = 1 - Math.abs(WK.hx - T.cx) / (T.iw / 2); text('Centering: ' + Math.round(cen * 100) + '%', x + 16, y + 78, 13, cen > 0.7 ? '#9fe0b2' : '#e0a04a'); }
+  } else if (s === 'test') {
+    panel(x, y, w, 80);
+    text('Test range', x + 16, y + 26, 15, '#f2c14e', 'left', 800);
+    text(TS.lit ? (TS.boomed ? '' : 'FUSE LIT — back off!') : 'Light the fuse tip', x + 16, y + 56, 14, TS.lit ? '#ff9a5a' : '#cdb894', 'left', 800);
+  }
+}
+function drawSelect() {
+  ctx.drawImage(bg, 0, 0, W, H);
+  ctx.fillStyle = 'rgba(10,6,4,0.55)'; ctx.fillRect(0, 0, W, H);
+  text('FLASH WORKSHOP', 640, 96, 46, '#f2c14e', 'center', 900);
+  text('Handcraft European-style bangers: grind · pour · tamp · seal · wick · test', 640, 130, 17, '#e8d6b6', 'center', 600);
+  text(`Funds $${G.money}   ·   Crackers made ${G.made}   ·   Loudest ${G.best ? G.best + ' dB' : '—'}`, 640, 162, 15, '#bfae90', 'center', 600);
+  PRODUCTS.forEach((p, i) => {
+    const x = 150 + i * 340, y = 196, w = 300, h = 400;
+    const hov = mouse.x > x && mouse.x < x + w && mouse.y > y && mouse.y < y + h;
+    panel(x, y, w, h); if (hov) { ctx.strokeStyle = '#f2b631'; ctx.lineWidth = 2; rr(x, y, w, h, 12); ctx.stroke(); }
+    text('ORDER #' + (G.made + i + 101), x + 20, y + 30, 12, '#9a8b78', 'left', 700);
+    text(p.name, x + 20, y + 64, 30, '#fff1d6', 'left', 900);
+    text(p.diff, x + 20, y + 90, 14, '#cdb894', 'left', 600);
+    const tw = p.cols * 3 + 12, th = p.rows * 2, tx = x + w - 70 - tw / 2, ty = y + 290 - th;
+    const g = ctx.createLinearGradient(tx, 0, tx + tw, 0); g.addColorStop(0, shade(p.col, -30)); g.addColorStop(0.35, shade(p.col, 25)); g.addColorStop(1, shade(p.col, -45));
+    ctx.fillStyle = g; ctx.fillRect(tx, ty, tw, th); ctx.fillStyle = p.col2; for (let yy = ty + 8; yy < ty + th - 6; yy += 26) ctx.fillRect(tx, yy, tw, 5);
+    ctx.strokeStyle = '#3f6b3a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(tx + tw / 2, ty); ctx.quadraticCurveTo(tx + tw / 2 + 4, ty - 30, tx + tw / 2 + 24, ty - 38); ctx.stroke();
+    text(`Rated ~${p.db} dB`, x + 20, y + 140, 14, '#e8d6b6');
+    text(`Power ×${p.power}`, x + 20, y + 164, 14, '#e8d6b6');
+    text(`Materials  −$${Math.round(p.price * 0.25)}`, x + 20, y + 214, 14, '#e0a04a');
+    text(`Pays up to  $${Math.round(p.price * 1.3) + 4}`, x + 20, y + 240, 14, '#9fe0b2');
+    button(x + 20, y + h - 64, w - 40, 46, 'Take order', () => startOrder(p));
+  });
+  text('A fictional crafting toy. Real flash powder is extremely dangerous and illegal to make in most places — never try this at home.', 640, 640, 13, '#9a8b78', 'center', 500);
+}
+function drawOverlay() {
+  const o = G.overlay; if (!o) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+  if (o.type === 'accident') {
+    panel(390, 200, 500, 280);
+    text('WORKSHOP ACCIDENT', 640, 262, 32, '#e0644a', 'center', 900);
+    text('You struck the charge far too hard.', 640, 304, 16, '#f3e4c8', 'center', 600);
+    text('Flash powder is shock- and friction-sensitive: tamp firmly, never slam.', 640, 330, 14, '#cdb894', 'center', 500);
+    text('Lost the batch and $15 for repairs.', 640, 364, 15, '#e0a04a', 'center', 700);
+    button(520, 400, 240, 50, 'Clean up', () => { G.overlay = null; T = null; fx = []; NP = 0; G.stage = 'select'; });
+  } else if (o.type === 'result') {
+    const q = G.q; panel(370, 110, 540, 520);
+    const title = TS.outcome === 'bang' ? `BANG!  ${TS.db} dB` : TS.outcome === 'blowout' ? 'Blowout — weak seal' : 'Dud — fizzled';
+    text(title, 640, 166, 34, TS.outcome === 'bang' ? '#f2c14e' : '#e0644a', 'center', 900);
+    text(TS.outcome === 'bang' ? (q.total > 0.9 ? 'Premium quality — crisp, sharp report.' : q.total > 0.7 ? 'Solid banger. Customers will be happy.' : 'It went off, but it sounded soft.') : TS.outcome === 'blowout' ? 'The plug blew out and the charge burned like a fountain.' : 'Poorly made — the charge never took.', 640, 196, 15, '#e8d6b6', 'center', 600);
+    const rows = [['Grind fineness', q.grind], ['Charge accuracy', q.fill], ['Compaction', q.comp], ['Seal', q.seal], ['Wick', q.wick]];
+    rows.forEach(([l, v], i) => meter(420, 238 + i * 50, 440, l, v, { right: Math.round(v * 100) + '%' }));
+    meter(420, 492, 440, 'OVERALL', q.total, { right: Math.round(q.total * 100) + '%' });
+    text(`Earned: ${TS.pay >= 0 ? '+' : ''}$${TS.pay}` + (TS.tooClose ? '   (−$3 first aid: you stood too close!)' : ''), 640, 548, 16, TS.pay > 0 ? '#9fe0b2' : '#e0a04a', 'center', 800);
+    button(520, 566, 240, 48, 'Next order', () => { G.overlay = null; T = null; fx = []; WK.rope = null; NP = 0; G.stage = 'select'; });
+  }
+}
+function meterSmall(x, y, k) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; rr(x, y, 90, 26, 8); ctx.fill(); ctx.fillStyle = k > 0.97 ? '#6fd08c' : '#f2c14e'; rr(x + 6, y + 15, 78 * k, 6, 3); ctx.fill(); text(k > 0.97 ? 'seated!' : 'depth', x + 8, y + 12, 10, '#fff', 'left', 700); }
+function ringCursor() { ctx.strokeStyle = 'rgba(255,230,190,0.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 7, 0, 7); ctx.stroke(); }
+
+/* ---------------- main render ---------------- */
+function render() {
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ui = [];
+  let cursor = 'none';
+  if (G.stage === 'select') { drawSelect(); cursor = 'default'; }
+  else {
+    ctx.save(); ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
+    const s = G.stage;
+    if (s === 'test') ctx.drawImage(night, 0, 0, W, H); else ctx.drawImage(bg, 0, 0, W, H);
+    if (s === 'grind') drawGrind();
+    else if (s === 'test') {
+      if (!T.destroyed) { drawTubeClosed(); if (WK.rope) drawRope(WK.rope, Math.max(0, WK.insN - 1), TS.lit ? Math.max(0, Math.floor(TS.burn)) : null); }
+      if (TS.lit && !TS.boomed) { const bp = WK.rope.pts[Math.max(0, Math.floor(TS.burn))]; ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(bp.x, bp.y, 0, bp.x, bp.y, 40); g.addColorStop(0, 'rgba(255,200,120,0.6)'); g.addColorStop(1, 'rgba(255,120,30,0)'); ctx.fillStyle = g; ctx.fillRect(bp.x - 40, bp.y - 40, 80, 80); ctx.globalCompositeOperation = 'source-over'; }
+    } else if (T) {
+      if (s === 'pour') drawSupply();
+      if (s === 'seal') { drawBucket(); if (SL.sub === 'paper' && SL.hold !== 'paper' && !SL.anim) { for (let k = 0; k < 4; k++) drawDisc(DISC.x, DISC.y + 6 - k * 3); text('PAPER DISCS', DISC.x, DISC.y + 26, 11, '#e8d6b6', 'center', 700); } }
+      if (s === 'wick') drawSpool();
+      if (!T.destroyed) drawTubeInterior();
+      if (s === 'pour') drawScoopBack();
+      drawGrains();
+      if (!T.destroyed) {
+        drawPaper();
+        if (s === 'seal' && SL.anim) { ctx.fillStyle = '#e3d3a8'; ctx.fillRect(T.x0, SL.paperY - 1.5, T.iw, 3); }
+        if (s === 'tamp' || (s === 'seal' && SL.sub !== 'paper')) drawRammer();
+        if (s === 'wick' && WK.sub === 'awl') drawAwl(WK.drilling ? WK.hx : mouse.x, WK.drilling ? WK.awlY : mouse.y);
+        drawTubeWalls();
+      }
+      if (s === 'pour') { drawFunnel(); drawScoopFront(); }
+      if (s === 'wick' && WK.rope) drawRope(WK.rope, WK.installed ? Math.max(0, WK.insN - 1) : 0);
+      if (s === 'wick' && WK.sub === 'fuse' && !WK.rope) { ctx.fillStyle = 'rgba(255,230,190,0.85)'; ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 5, 0, 7); ctx.fill(); }
+      if (s === 'seal') {
+        if (SL.hold === 'paper') drawDisc(mouse.x, mouse.y);
+        if (SL.hold === 'clay') drawClayLump(mouse.x, mouse.y);
+        if (!SL.hold && (SL.sub === 'paper' || !RM.holding)) ringCursor();
+      }
+      if (s === 'tamp' && !RM.holding) ringCursor();
+      if (s === 'wick' && WK.sub === 'fuse' && WK.holding && WK.ins) { const hb = holeBottom(); meterSmall(T.cx + 60, T.top - 40, clamp((WK.tipY - T.top) / Math.max(1, hb - T.top), 0, 1)); }
+    }
+    drawFx();
+    if (s === 'test' && !G.overlay) drawLighter();
+    ctx.restore();
+    if (G.flash > 0) { ctx.fillStyle = `rgba(255,250,235,${G.flash})`; ctx.fillRect(0, 0, W, H); }
+    drawHUD(); drawSidePanel();
+    if (s !== 'test' && !G.overlay) button(1080, 662, 170, 44, s === 'wick' ? 'To test range ▸' : 'Next step ▸', nextStage, canNext());
+    if (s === 'test' && !TS.lit && !G.overlay) text('Tip: the further away you are when it goes off, the better.', 640, 700, 13, '#9a8b78', 'center', 500);
+  }
+  drawOverlay();
+  for (const b of ui) if (b.enabled && mouse.x > b.x && mouse.x < b.x + b.w && mouse.y > b.y && mouse.y < b.y + b.h) cursor = 'pointer';
+  if (G.overlay && cursor !== 'pointer') cursor = 'default';
+  if (cv.style.cursor !== cursor) cv.style.cursor = cursor;
+}
+
+/* ---------------- loop ---------------- */
+function update(dt) {
+  G.t += dt;
+  G.uiHit = false;
+  if (mouse.clicked) {
+    for (const b of ui) if (b.enabled && mouse.x >= b.x && mouse.x <= b.x + b.w && mouse.y >= b.y && mouse.y <= b.y + b.h) { G.uiHit = true; sfx.click(); b.onClick(); break; }
+  }
+  if (G.uiHit) mouse.clicked = false;
+  const s = G.stage;
+  if (!G.overlay || s === 'test') {
+    if (s === 'grind') updateGrind(dt);
+    else if (s === 'pour') updatePour(dt);
+    else if (s === 'tamp') updateTamp(dt);
+    else if (s === 'seal') updateSeal(dt);
+    else if (s === 'wick') updateWick(dt);
+    else if (s === 'test') updateTest(dt);
+  } else if (G.overlay.type === 'accident' && T) simulate(); // the blown-out charge keeps flying
+  updateFx(dt);
+  G.shake *= Math.pow(0.004, dt); if (G.shake < 0.1) G.shake = 0;
+  G.flash = Math.max(0, G.flash - dt * 2.4);
+  mouse.clicked = false; mouse.released = false;
+}
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - lastT) / 1000 || 0.016); lastT = now;
+  try { update(dt); render(); } catch (e) { console.error(e); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
