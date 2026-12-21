@@ -6,6 +6,7 @@ export default function Bussit() {
     { name: "Eino Sirenin Katu V6226", src: "https://omatnaytot.hsl.fi/view?cont=e4vAu-81XbYfAVKfelwoPQ==" },
     { name: "Tikkurilan Koulu V6231", src: "https://omatnaytot.hsl.fi/view?cont=S94C4jGR9ChC89Qv7ZeeEg==" },
     { name: "Ikea-Jumbo", src: "https://omatnaytot.hsl.fi/static/?url=10f7926b-88a7-5058-a72d-2149d92fca19" },
+    { name: "Kumpula-Koivukylä/Mikkola/A'Mark", src: "https://omatnaytot.hsl.fi/view?cont=V-MaPnrD7JjYCPjg308EzQ=="}
   ];
 
   return (
